@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 
 // Words closer together than this share one caption page.
-const COMBINE_WORDS_WITHIN_MS = 1200;
+const COMBINE_WORDS_WITHIN_MS = 3500;
 
 export const Captions: React.FC<{
   captions: Caption[];
@@ -43,6 +43,7 @@ export const Captions: React.FC<{
           textAlign: "center",
           whiteSpace: "pre-wrap",
           textWrap: "balance",
+          textShadow: "0 2px 12px rgba(0,0,0,0.85)",
         }}
       >
         {page ? (

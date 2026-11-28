@@ -1,245 +1,1371 @@
 {
-  "scenes": [
+  "lines": [
     {
-      "id": "intro",
-      "text": "This video is written in React and narrated by ElevenLabs.",
-      "hash": "133da07c525c87a71064b469e7bb2c4fefd7dfe8e6869bdbb3cdec6e173a30e7",
-      "file": "voiceover/intro-cf9415d9.mp3",
-      "durationInSeconds": 3.449229024943311,
+      "id": "s1-01",
+      "text": "Это Егор. Егор жил спокойно, пока на третьем уроке столовская котлета не решила выйти обратно. Срочно.",
+      "hash": "2ea6022a2fec9d186bb9b1d977a3fc6ede98fd29873441848033a041decc1673",
+      "file": "voiceover/s1-01-d07628cd.mp3",
+      "durationInSeconds": 9.143922902494332,
       "captions": [
         {
-          "text": "This",
+          "text": "Это",
           "startMs": 0,
-          "endMs": 232,
-          "timestampMs": 116,
+          "endMs": 160,
+          "timestampMs": 80,
           "confidence": null
         },
         {
-          "text": " video",
-          "startMs": 290,
-          "endMs": 580,
-          "timestampMs": 435,
-          "confidence": null
-        },
-        {
-          "text": " is",
-          "startMs": 650,
+          "text": " Егор.",
+          "startMs": 280,
           "endMs": 720,
-          "timestampMs": 685,
+          "timestampMs": 500,
           "confidence": null
         },
         {
-          "text": " written",
-          "startMs": 755,
-          "endMs": 1022,
-          "timestampMs": 889,
+          "text": " Егор",
+          "startMs": 1120,
+          "endMs": 1680,
+          "timestampMs": 1400,
           "confidence": null
         },
         {
-          "text": " in",
-          "startMs": 1091,
-          "endMs": 1173,
-          "timestampMs": 1132,
+          "text": " жил",
+          "startMs": 1740,
+          "endMs": 1920,
+          "timestampMs": 1830,
           "confidence": null
         },
         {
-          "text": " React",
-          "startMs": 1242,
-          "endMs": 1637,
-          "timestampMs": 1440,
+          "text": " спокойно,",
+          "startMs": 1984,
+          "endMs": 2480,
+          "timestampMs": 2232,
           "confidence": null
         },
         {
-          "text": " and",
-          "startMs": 1683,
-          "endMs": 1788,
-          "timestampMs": 1736,
+          "text": " пока",
+          "startMs": 2528,
+          "endMs": 2720,
+          "timestampMs": 2624,
           "confidence": null
         },
         {
-          "text": " narrated",
-          "startMs": 1846,
-          "endMs": 2229,
-          "timestampMs": 2038,
+          "text": " на",
+          "startMs": 2773,
+          "endMs": 2880,
+          "timestampMs": 2827,
           "confidence": null
         },
         {
-          "text": " by",
-          "startMs": 2276,
-          "endMs": 2368,
-          "timestampMs": 2322,
+          "text": " третьем",
+          "startMs": 2907,
+          "endMs": 3200,
+          "timestampMs": 3054,
           "confidence": null
         },
         {
-          "text": " ElevenLabs.",
-          "startMs": 2438,
-          "endMs": 3437,
-          "timestampMs": 2938,
+          "text": " уроке",
+          "startMs": 3264,
+          "endMs": 3760,
+          "timestampMs": 3512,
+          "confidence": null
+        },
+        {
+          "text": " столовская",
+          "startMs": 3893,
+          "endMs": 4640,
+          "timestampMs": 4267,
+          "confidence": null
+        },
+        {
+          "text": " котлета",
+          "startMs": 4680,
+          "endMs": 5040,
+          "timestampMs": 4860,
+          "confidence": null
+        },
+        {
+          "text": " не",
+          "startMs": 5093,
+          "endMs": 5200,
+          "timestampMs": 5147,
+          "confidence": null
+        },
+        {
+          "text": " решила",
+          "startMs": 5253,
+          "endMs": 5680,
+          "timestampMs": 5467,
+          "confidence": null
+        },
+        {
+          "text": " выйти",
+          "startMs": 5733,
+          "endMs": 6160,
+          "timestampMs": 5947,
+          "confidence": null
+        },
+        {
+          "text": " обратно.",
+          "startMs": 6240,
+          "endMs": 6880,
+          "timestampMs": 6560,
+          "confidence": null
+        },
+        {
+          "text": " Срочно.",
+          "startMs": 7280,
+          "endMs": 8240,
+          "timestampMs": 7760,
           "confidence": null
         }
       ]
     },
     {
-      "id": "workflow",
-      "text": "Edit the script, run one command, and every scene gets a fresh voiceover.",
-      "hash": "5747bd851461b3582a631b32c40815c1d7539a5d6def28f93f8ae1fc8f6f5490",
-      "file": "voiceover/workflow-d779bdfa.mp3",
-      "durationInSeconds": 4.468004535147393,
+      "id": "s1-02",
+      "text": "[whispers] Блядь… только не в школе.",
+      "hash": "c6f7a24739b6b507e3705fee45cca8da59fe9b3cfd5130156369cd6f2363ef32",
+      "file": "voiceover/s1-02-fbb12590.mp3",
+      "durationInSeconds": 2.090861678004535,
       "captions": [
         {
-          "text": "Edit",
-          "startMs": 0,
-          "endMs": 290,
-          "timestampMs": 145,
+          "text": "Блядь…",
+          "startMs": 72,
+          "endMs": 560,
+          "timestampMs": 316,
           "confidence": null
         },
         {
-          "text": " the",
-          "startMs": 325,
-          "endMs": 395,
+          "text": " только",
+          "startMs": 640,
+          "endMs": 1120,
+          "timestampMs": 880,
+          "confidence": null
+        },
+        {
+          "text": " не",
+          "startMs": 1147,
+          "endMs": 1200,
+          "timestampMs": 1174,
+          "confidence": null
+        },
+        {
+          "text": " в",
+          "startMs": 1240,
+          "endMs": 1280,
+          "timestampMs": 1260,
+          "confidence": null
+        },
+        {
+          "text": " школе.",
+          "startMs": 1344,
+          "endMs": 2080,
+          "timestampMs": 1712,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s2-01",
+      "text": "А это Степан. Степан — причина всех плохих решений Егора.",
+      "hash": "a0848a4c3a35ca985f4cba8ebe1fa15b81af7708cb4042ea51bf6fc2dc99eb16",
+      "file": "voiceover/s2-01-28cadcce.mp3",
+      "durationInSeconds": 5.1210657596371885,
+      "captions": [
+        {
+          "text": "А",
+          "startMs": 0,
+          "endMs": 80,
+          "timestampMs": 40,
+          "confidence": null
+        },
+        {
+          "text": " это",
+          "startMs": 140,
+          "endMs": 320,
+          "timestampMs": 230,
+          "confidence": null
+        },
+        {
+          "text": " Степан.",
+          "startMs": 400,
+          "endMs": 1040,
+          "timestampMs": 720,
+          "confidence": null
+        },
+        {
+          "text": " Степан",
+          "startMs": 1216,
+          "endMs": 2080,
+          "timestampMs": 1648,
+          "confidence": null
+        },
+        {
+          "text": " —",
+          "startMs": 2120,
+          "endMs": 2160,
+          "timestampMs": 2140,
+          "confidence": null
+        },
+        {
+          "text": " причина",
+          "startMs": 2210,
+          "endMs": 2560,
+          "timestampMs": 2385,
+          "confidence": null
+        },
+        {
+          "text": " всех",
+          "startMs": 2656,
+          "endMs": 3040,
+          "timestampMs": 2848,
+          "confidence": null
+        },
+        {
+          "text": " плохих",
+          "startMs": 3100,
+          "endMs": 3520,
+          "timestampMs": 3310,
+          "confidence": null
+        },
+        {
+          "text": " решений",
+          "startMs": 3600,
+          "endMs": 4160,
+          "timestampMs": 3880,
+          "confidence": null
+        },
+        {
+          "text": " Егора.",
+          "startMs": 4280,
+          "endMs": 5120,
+          "timestampMs": 4700,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s2-02",
+      "text": "Чё ты ёрзаешь, засранец? Иди в школьный толчок. Там нормально, я вчера ходил.",
+      "hash": "a8bfdc2c2e65d171f1d4f4d21f7b2d7c479636352afc2c245237cca16f8bcf2b",
+      "file": "voiceover/s2-02-1f666e8f.mp3",
+      "durationInSeconds": 5.930861678004535,
+      "captions": [
+        {
+          "text": "Чё",
+          "startMs": 0,
+          "endMs": 160,
+          "timestampMs": 80,
+          "confidence": null
+        },
+        {
+          "text": " ты",
+          "startMs": 213,
+          "endMs": 320,
+          "timestampMs": 267,
+          "confidence": null
+        },
+        {
+          "text": " ёрзаешь,",
+          "startMs": 560,
+          "endMs": 960,
+          "timestampMs": 760,
+          "confidence": null
+        },
+        {
+          "text": " засранец?",
+          "startMs": 1020,
+          "endMs": 1880,
+          "timestampMs": 1450,
+          "confidence": null
+        },
+        {
+          "text": " Иди",
+          "startMs": 1980,
+          "endMs": 2240,
+          "timestampMs": 2110,
+          "confidence": null
+        },
+        {
+          "text": " в",
+          "startMs": 2280,
+          "endMs": 2320,
+          "timestampMs": 2300,
+          "confidence": null
+        },
+        {
+          "text": " школьный",
+          "startMs": 2373,
+          "endMs": 2800,
+          "timestampMs": 2587,
+          "confidence": null
+        },
+        {
+          "text": " толчок.",
+          "startMs": 2860,
+          "endMs": 3640,
+          "timestampMs": 3250,
+          "confidence": null
+        },
+        {
+          "text": " Там",
+          "startMs": 3690,
+          "endMs": 3840,
+          "timestampMs": 3765,
+          "confidence": null
+        },
+        {
+          "text": " нормально,",
+          "startMs": 3872,
+          "endMs": 4560,
+          "timestampMs": 4216,
+          "confidence": null
+        },
+        {
+          "text": " я",
+          "startMs": 4680,
+          "endMs": 4800,
+          "timestampMs": 4740,
+          "confidence": null
+        },
+        {
+          "text": " вчера",
+          "startMs": 4853,
+          "endMs": 5200,
+          "timestampMs": 5027,
+          "confidence": null
+        },
+        {
+          "text": " ходил.",
+          "startMs": 5260,
+          "endMs": 5920,
+          "timestampMs": 5590,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s2-03",
+      "text": "Ты вчера сходил и потом неделю молчал.",
+      "hash": "2a5dc96b592ede56d04f656f36c2ad6909f6bd78de95639560decfb4b5e0dbe5",
+      "file": "voiceover/s2-03-e38e9dda.mp3",
+      "durationInSeconds": 2.3259637188208617,
+      "captions": [
+        {
+          "text": "Ты",
+          "startMs": 0,
+          "endMs": 160,
+          "timestampMs": 80,
+          "confidence": null
+        },
+        {
+          "text": " вчера",
+          "startMs": 213,
+          "endMs": 400,
+          "timestampMs": 307,
+          "confidence": null
+        },
+        {
+          "text": " сходил",
+          "startMs": 464,
+          "endMs": 880,
+          "timestampMs": 672,
+          "confidence": null
+        },
+        {
+          "text": " и",
+          "startMs": 920,
+          "endMs": 960,
+          "timestampMs": 940,
+          "confidence": null
+        },
+        {
+          "text": " потом",
+          "startMs": 1000,
+          "endMs": 1200,
+          "timestampMs": 1100,
+          "confidence": null
+        },
+        {
+          "text": " неделю",
+          "startMs": 1280,
+          "endMs": 1680,
+          "timestampMs": 1480,
+          "confidence": null
+        },
+        {
+          "text": " молчал.",
+          "startMs": 1740,
+          "endMs": 2320,
+          "timestampMs": 2030,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s2-04",
+      "text": "[mocking] Ссыкло. Иди, я прикрою.",
+      "hash": "0e72191f4415552e6c623455c7bfb6846fe8478767fdb22e73a4a13d78c5611c",
+      "file": "voiceover/s2-04-6a908578.mp3",
+      "durationInSeconds": 2.7439229024943312,
+      "captions": [
+        {
+          "text": "Ссыкло.",
+          "startMs": 260,
+          "endMs": 1040,
+          "timestampMs": 650,
+          "confidence": null
+        },
+        {
+          "text": " Иди,",
+          "startMs": 1160,
+          "endMs": 1680,
+          "timestampMs": 1420,
+          "confidence": null
+        },
+        {
+          "text": " я",
+          "startMs": 1760,
+          "endMs": 1840,
+          "timestampMs": 1800,
+          "confidence": null
+        },
+        {
+          "text": " прикрою.",
+          "startMs": 1904,
+          "endMs": 2720,
+          "timestampMs": 2312,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-01",
+      "text": "Кабинка первая.",
+      "hash": "3120879f47b2c54afe2da2f77129cb5eb632d8d0d6aaff946dac84da900d60eb",
+      "file": "voiceover/s3-01-f4c149a9.mp3",
+      "durationInSeconds": 1.2810657596371882,
+      "captions": [
+        {
+          "text": "Кабинка",
+          "startMs": 0,
+          "endMs": 400,
+          "timestampMs": 200,
+          "confidence": null
+        },
+        {
+          "text": " первая.",
+          "startMs": 480,
+          "endMs": 1280,
+          "timestampMs": 880,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-02",
+      "text": "Тут нет двери. Вообще.",
+      "hash": "0720f4c2d0e775acaee2ee27f1685e503d876351883be88706f697e64e31d38c",
+      "file": "voiceover/s3-02-1c2e20fa.mp3",
+      "durationInSeconds": 2.247596371882086,
+      "captions": [
+        {
+          "text": "Тут",
+          "startMs": 0,
+          "endMs": 160,
+          "timestampMs": 80,
+          "confidence": null
+        },
+        {
+          "text": " нет",
+          "startMs": 240,
+          "endMs": 480,
           "timestampMs": 360,
           "confidence": null
         },
         {
-          "text": " script,",
-          "startMs": 441,
-          "endMs": 894,
-          "timestampMs": 668,
+          "text": " двери.",
+          "startMs": 544,
+          "endMs": 960,
+          "timestampMs": 752,
           "confidence": null
         },
         {
-          "text": " run",
-          "startMs": 1010,
-          "endMs": 1207,
-          "timestampMs": 1109,
-          "confidence": null
-        },
-        {
-          "text": " one",
-          "startMs": 1289,
-          "endMs": 1463,
-          "timestampMs": 1376,
-          "confidence": null
-        },
-        {
-          "text": " command,",
-          "startMs": 1509,
-          "endMs": 2055,
-          "timestampMs": 1782,
-          "confidence": null
-        },
-        {
-          "text": " and",
-          "startMs": 2171,
-          "endMs": 2310,
-          "timestampMs": 2241,
-          "confidence": null
-        },
-        {
-          "text": " every",
-          "startMs": 2380,
-          "endMs": 2577,
-          "timestampMs": 2479,
-          "confidence": null
-        },
-        {
-          "text": " scene",
-          "startMs": 2635,
-          "endMs": 2891,
-          "timestampMs": 2763,
-          "confidence": null
-        },
-        {
-          "text": " gets",
-          "startMs": 2937,
-          "endMs": 3100,
-          "timestampMs": 3019,
-          "confidence": null
-        },
-        {
-          "text": " a",
-          "startMs": 3135,
-          "endMs": 3158,
-          "timestampMs": 3147,
-          "confidence": null
-        },
-        {
-          "text": " fresh",
-          "startMs": 3216,
-          "endMs": 3448,
-          "timestampMs": 3332,
-          "confidence": null
-        },
-        {
-          "text": " voiceover.",
-          "startMs": 3506,
-          "endMs": 4458,
-          "timestampMs": 3982,
+          "text": " Вообще.",
+          "startMs": 1173,
+          "endMs": 2240,
+          "timestampMs": 1707,
           "confidence": null
         }
       ]
     },
     {
-      "id": "sync",
-      "text": "Scene lengths and captions follow the audio automatically.",
-      "hash": "da5bd7e2665a003aab7bebb26ebc96a21775c4b490a52dfa9007097ff122c0bf",
-      "file": "voiceover/sync-775c2ce8.mp3",
-      "durationInSeconds": 3.396984126984127,
+      "id": "s3-03",
+      "text": "Зато не душно.",
+      "hash": "5a3bf7def4e0aa80ed6e1fed012f0253c3a0e26d8a170f58fecaae2cbf03b1cb",
+      "file": "voiceover/s3-03-637a269f.mp3",
+      "durationInSeconds": 1.3855555555555557,
       "captions": [
         {
-          "text": "Scene",
+          "text": "Зато",
           "startMs": 0,
-          "endMs": 348,
-          "timestampMs": 174,
+          "endMs": 320,
+          "timestampMs": 160,
           "confidence": null
         },
         {
-          "text": " lengths",
-          "startMs": 395,
+          "text": " не",
+          "startMs": 400,
+          "endMs": 560,
+          "timestampMs": 480,
+          "confidence": null
+        },
+        {
+          "text": " душно.",
+          "startMs": 660,
+          "endMs": 1360,
+          "timestampMs": 1010,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-04",
+      "text": "Кабинка вторая.",
+      "hash": "cee919f46a4b7236b8b212e3f5f783836605c66354ca50da96ab958fc7043dea",
+      "file": "voiceover/s3-04-bcb564d9.mp3",
+      "durationInSeconds": 1.2026984126984126,
+      "captions": [
+        {
+          "text": "Кабинка",
+          "startMs": 0,
+          "endMs": 320,
+          "timestampMs": 160,
+          "confidence": null
+        },
+        {
+          "text": " вторая.",
+          "startMs": 384,
+          "endMs": 1200,
+          "timestampMs": 792,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-05",
+      "text": "[shouting] Тут всё в ссанине! Какой криворукий дебил сюда целился?!",
+      "hash": "7fcefbcad905f46e36d4bdb4be43385730d500304bed81cece910d855a395bb7",
+      "file": "voiceover/s3-05-c4086a5f.mp3",
+      "durationInSeconds": 4.5724943310657595,
+      "captions": [
+        {
+          "text": "Тут",
+          "startMs": 136,
+          "endMs": 160,
+          "timestampMs": 148,
+          "confidence": null
+        },
+        {
+          "text": " всё",
+          "startMs": 220,
+          "endMs": 400,
+          "timestampMs": 310,
+          "confidence": null
+        },
+        {
+          "text": " в",
+          "startMs": 440,
+          "endMs": 480,
+          "timestampMs": 460,
+          "confidence": null
+        },
+        {
+          "text": " ссанине!",
+          "startMs": 560,
+          "endMs": 1280,
+          "timestampMs": 920,
+          "confidence": null
+        },
+        {
+          "text": " Какой",
+          "startMs": 1420,
+          "endMs": 2000,
+          "timestampMs": 1710,
+          "confidence": null
+        },
+        {
+          "text": " криворукий",
+          "startMs": 2040,
+          "endMs": 2560,
+          "timestampMs": 2300,
+          "confidence": null
+        },
+        {
+          "text": " дебил",
+          "startMs": 2600,
+          "endMs": 3040,
+          "timestampMs": 2820,
+          "confidence": null
+        },
+        {
+          "text": " сюда",
+          "startMs": 3093,
+          "endMs": 3280,
+          "timestampMs": 3187,
+          "confidence": null
+        },
+        {
+          "text": " целился?!",
+          "startMs": 3360,
+          "endMs": 4000,
+          "timestampMs": 3680,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-06",
+      "text": "Это я. Я торопился.",
+      "hash": "610df160e36bd58bcb21b0412f15e1ae6013b5bad3963720fd805fc683f26fc4",
+      "file": "voiceover/s3-06-ae8d3d01.mp3",
+      "durationInSeconds": 2.4043310657596373,
+      "captions": [
+        {
+          "text": "Это",
+          "startMs": 0,
+          "endMs": 320,
+          "timestampMs": 160,
+          "confidence": null
+        },
+        {
+          "text": " я.",
+          "startMs": 520,
+          "endMs": 1040,
+          "timestampMs": 780,
+          "confidence": null
+        },
+        {
+          "text": " Я",
+          "startMs": 1200,
+          "endMs": 1360,
+          "timestampMs": 1280,
+          "confidence": null
+        },
+        {
+          "text": " торопился.",
+          "startMs": 1420,
+          "endMs": 2400,
+          "timestampMs": 1910,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-07",
+      "text": "Кабинка третья.",
+      "hash": "0484ef43d635cd567d8263feaaedc21a17b12f27078752f4fb1f0198b496cd06",
+      "file": "voiceover/s3-07-d11c5951.mp3",
+      "durationInSeconds": 1.2810657596371882,
+      "captions": [
+        {
+          "text": "Кабинка",
+          "startMs": 0,
+          "endMs": 400,
+          "timestampMs": 200,
+          "confidence": null
+        },
+        {
+          "text": " третья.",
+          "startMs": 467,
+          "endMs": 1280,
+          "timestampMs": 874,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s3-08",
+      "text": "Тут… кто-то уже был. И не смыл. Давно.",
+      "hash": "bcc63513cb077edd375b307bdffd5920edbd70dc4bf043ebcd7482b3645c582d",
+      "file": "voiceover/s3-08-ef011696.mp3",
+      "durationInSeconds": 3.527596371882086,
+      "captions": [
+        {
+          "text": "Тут…",
+          "startMs": 0,
+          "endMs": 400,
+          "timestampMs": 200,
+          "confidence": null
+        },
+        {
+          "text": " кто-то",
+          "startMs": 460,
           "endMs": 720,
-          "timestampMs": 558,
+          "timestampMs": 590,
           "confidence": null
         },
         {
-          "text": " and",
-          "startMs": 755,
-          "endMs": 848,
-          "timestampMs": 802,
+          "text": " уже",
+          "startMs": 780,
+          "endMs": 960,
+          "timestampMs": 870,
           "confidence": null
         },
         {
-          "text": " captions",
-          "startMs": 906,
-          "endMs": 1405,
-          "timestampMs": 1156,
+          "text": " был.",
+          "startMs": 1040,
+          "endMs": 1560,
+          "timestampMs": 1300,
           "confidence": null
         },
         {
-          "text": " follow",
-          "startMs": 1463,
-          "endMs": 1695,
-          "timestampMs": 1579,
+          "text": " И",
+          "startMs": 1700,
+          "endMs": 1840,
+          "timestampMs": 1770,
           "confidence": null
         },
         {
-          "text": " the",
-          "startMs": 1753,
-          "endMs": 1823,
-          "timestampMs": 1788,
+          "text": " не",
+          "startMs": 1893,
+          "endMs": 2000,
+          "timestampMs": 1947,
           "confidence": null
         },
         {
-          "text": " audio",
-          "startMs": 1892,
-          "endMs": 2206,
-          "timestampMs": 2049,
+          "text": " смыл.",
+          "startMs": 2080,
+          "endMs": 2760,
+          "timestampMs": 2420,
           "confidence": null
         },
         {
-          "text": " automatically.",
-          "startMs": 2276,
-          "endMs": 3390,
-          "timestampMs": 2833,
+          "text": " Давно.",
+          "startMs": 2900,
+          "endMs": 3520,
+          "timestampMs": 3210,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s4-01",
+      "text": "Есть вариант для избранных. Учительский. Там бумага, мыло и никто не срёт мимо.",
+      "hash": "305bf655b023ba5f5439054615a20ff0e00f911f190c72bd82ceb5818e01af81",
+      "file": "voiceover/s4-01-c53026cf.mp3",
+      "durationInSeconds": 7.942290249433107,
+      "captions": [
+        {
+          "text": "Есть",
+          "startMs": 0,
+          "endMs": 320,
+          "timestampMs": 160,
+          "confidence": null
+        },
+        {
+          "text": " вариант",
+          "startMs": 400,
+          "endMs": 960,
+          "timestampMs": 680,
+          "confidence": null
+        },
+        {
+          "text": " для",
+          "startMs": 1000,
+          "endMs": 1120,
+          "timestampMs": 1060,
+          "confidence": null
+        },
+        {
+          "text": " избранных.",
+          "startMs": 1220,
+          "endMs": 2080,
+          "timestampMs": 1650,
+          "confidence": null
+        },
+        {
+          "text": " Учительский.",
+          "startMs": 2240,
+          "endMs": 3360,
+          "timestampMs": 2800,
+          "confidence": null
+        },
+        {
+          "text": " Там",
+          "startMs": 3520,
+          "endMs": 4000,
+          "timestampMs": 3760,
+          "confidence": null
+        },
+        {
+          "text": " бумага,",
+          "startMs": 4040,
+          "endMs": 4720,
+          "timestampMs": 4380,
+          "confidence": null
+        },
+        {
+          "text": " мыло",
+          "startMs": 4827,
+          "endMs": 5360,
+          "timestampMs": 5094,
+          "confidence": null
+        },
+        {
+          "text": " и",
+          "startMs": 5600,
+          "endMs": 5840,
+          "timestampMs": 5720,
+          "confidence": null
+        },
+        {
+          "text": " никто",
+          "startMs": 5933,
+          "endMs": 6400,
+          "timestampMs": 6167,
+          "confidence": null
+        },
+        {
+          "text": " не",
+          "startMs": 6480,
+          "endMs": 6640,
+          "timestampMs": 6560,
+          "confidence": null
+        },
+        {
+          "text": " срёт",
+          "startMs": 6720,
+          "endMs": 7200,
+          "timestampMs": 6960,
+          "confidence": null
+        },
+        {
+          "text": " мимо.",
+          "startMs": 7280,
+          "endMs": 7920,
+          "timestampMs": 7600,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s4-02",
+      "text": "Нас же убьют.",
+      "hash": "dee4bfc436196a03d385ca75a5b6040872aa253209f06fe1a918ae37263088d2",
+      "file": "voiceover/s4-02-3f36b64a.mp3",
+      "durationInSeconds": 1.463922902494331,
+      "captions": [
+        {
+          "text": "Нас",
+          "startMs": 0,
+          "endMs": 240,
+          "timestampMs": 120,
+          "confidence": null
+        },
+        {
+          "text": " же",
+          "startMs": 267,
+          "endMs": 320,
+          "timestampMs": 294,
+          "confidence": null
+        },
+        {
+          "text": " убьют.",
+          "startMs": 400,
+          "endMs": 880,
+          "timestampMs": 640,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s4-03",
+      "text": "Тебя убьют. Я на шухере.",
+      "hash": "c8432ec4820e50235eef3b8adafc0e1bc77ffbde93b93683e6d97185495b5f14",
+      "file": "voiceover/s4-03-7db2943b.mp3",
+      "durationInSeconds": 2.482698412698413,
+      "captions": [
+        {
+          "text": "Тебя",
+          "startMs": 0,
+          "endMs": 320,
+          "timestampMs": 160,
+          "confidence": null
+        },
+        {
+          "text": " убьют.",
+          "startMs": 400,
+          "endMs": 960,
+          "timestampMs": 680,
+          "confidence": null
+        },
+        {
+          "text": " Я",
+          "startMs": 1200,
+          "endMs": 1440,
+          "timestampMs": 1320,
+          "confidence": null
+        },
+        {
+          "text": " на",
+          "startMs": 1493,
+          "endMs": 1600,
+          "timestampMs": 1547,
+          "confidence": null
+        },
+        {
+          "text": " шухере.",
+          "startMs": 1680,
+          "endMs": 2480,
+          "timestampMs": 2080,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s4-04",
+      "text": "Егор сел. И впервые за день почувствовал счастье. Ровно четыре секунды.",
+      "hash": "dee52895933a0a85050fd8b10f11e5fc70c7e0e9be465a47e8a859d2829f2ae9",
+      "file": "voiceover/s4-04-887e6760.mp3",
+      "durationInSeconds": 7.13249433106576,
+      "captions": [
+        {
+          "text": "Егор",
+          "startMs": 0,
+          "endMs": 240,
+          "timestampMs": 120,
+          "confidence": null
+        },
+        {
+          "text": " сел.",
+          "startMs": 360,
+          "endMs": 1040,
+          "timestampMs": 700,
+          "confidence": null
+        },
+        {
+          "text": " И",
+          "startMs": 1200,
+          "endMs": 1360,
+          "timestampMs": 1280,
+          "confidence": null
+        },
+        {
+          "text": " впервые",
+          "startMs": 1413,
+          "endMs": 1920,
+          "timestampMs": 1667,
+          "confidence": null
+        },
+        {
+          "text": " за",
+          "startMs": 1973,
+          "endMs": 2080,
+          "timestampMs": 2027,
+          "confidence": null
+        },
+        {
+          "text": " день",
+          "startMs": 2144,
+          "endMs": 2400,
+          "timestampMs": 2272,
+          "confidence": null
+        },
+        {
+          "text": " почувствовал",
+          "startMs": 2540,
+          "endMs": 3440,
+          "timestampMs": 2990,
+          "confidence": null
+        },
+        {
+          "text": " счастье.",
+          "startMs": 3520,
+          "endMs": 4560,
+          "timestampMs": 4040,
+          "confidence": null
+        },
+        {
+          "text": " Ровно",
+          "startMs": 4800,
+          "endMs": 5440,
+          "timestampMs": 5120,
+          "confidence": null
+        },
+        {
+          "text": " четыре",
+          "startMs": 5600,
+          "endMs": 6320,
+          "timestampMs": 5960,
+          "confidence": null
+        },
+        {
+          "text": " секунды.",
+          "startMs": 6420,
+          "endMs": 7120,
+          "timestampMs": 6770,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s4-05",
+      "text": "[shouting] Занято?!",
+      "hash": "ab5a79aa2fad716aa8f0be4c15cdd83e14b2eed351dc78ed52f5a810b350f047",
+      "file": "voiceover/s4-05-b0e721bc.mp3",
+      "durationInSeconds": 1.3855555555555557,
+      "captions": [
+        {
+          "text": "Занято?!",
+          "startMs": 150,
+          "endMs": 1360,
+          "timestampMs": 755,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s4-06",
+      "text": "[deep voice] Занято!",
+      "hash": "04f6e0320758aa240791a8c48c34e921ed57520bfa4af2f22ca608b4386e7efd",
+      "file": "voiceover/s4-06-dac4c5c5.mp3",
+      "durationInSeconds": 1.6206575963718821,
+      "captions": [
+        {
+          "text": "Занято!",
+          "startMs": 200,
+          "endMs": 1600,
+          "timestampMs": 900,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s5-01",
+      "text": "[whispers] Степан, сука, тут нет бумаги!",
+      "hash": "a921cf66bc1f6d9a88468f2760aaad884cab23388c9fc243e387c473a961f571",
+      "file": "voiceover/s5-01-f3c9987f.mp3",
+      "durationInSeconds": 2.247596371882086,
+      "captions": [
+        {
+          "text": "Степан,",
+          "startMs": 400,
+          "endMs": 840,
+          "timestampMs": 620,
+          "confidence": null
+        },
+        {
+          "text": " сука,",
+          "startMs": 880,
+          "endMs": 1200,
+          "timestampMs": 1040,
+          "confidence": null
+        },
+        {
+          "text": " тут",
+          "startMs": 1240,
+          "endMs": 1360,
+          "timestampMs": 1300,
+          "confidence": null
+        },
+        {
+          "text": " нет",
+          "startMs": 1420,
+          "endMs": 1600,
+          "timestampMs": 1510,
+          "confidence": null
+        },
+        {
+          "text": " бумаги!",
+          "startMs": 1640,
+          "endMs": 2240,
+          "timestampMs": 1940,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s5-02",
+      "text": "Держи.",
+      "hash": "8628f27aaef2d077cd11bc86f1953ede32c0a0a72c5089b31364a35b8cab9fe1",
+      "file": "voiceover/s5-02-b1511f27.mp3",
+      "durationInSeconds": 1.1243310657596373,
+      "captions": [
+        {
+          "text": "Держи.",
+          "startMs": 0,
+          "endMs": 1120,
+          "timestampMs": 560,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s5-03",
+      "text": "Это классный журнал, придурок!",
+      "hash": "852a00d2e4fc62fc2e14b0e0c615cc49ce64b30060cc5e78d10939ed20b85111",
+      "file": "voiceover/s5-03-5cf1bdc6.mp3",
+      "durationInSeconds": 2.247596371882086,
+      "captions": [
+        {
+          "text": "Это",
+          "startMs": 0,
+          "endMs": 160,
+          "timestampMs": 80,
+          "confidence": null
+        },
+        {
+          "text": " классный",
+          "startMs": 213,
+          "endMs": 640,
+          "timestampMs": 427,
+          "confidence": null
+        },
+        {
+          "text": " журнал,",
+          "startMs": 680,
+          "endMs": 1200,
+          "timestampMs": 940,
+          "confidence": null
+        },
+        {
+          "text": " придурок!",
+          "startMs": 1232,
+          "endMs": 1760,
+          "timestampMs": 1496,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s5-04",
+      "text": "Там всё равно одни твои двойки.",
+      "hash": "ecfc6e64a79126f780221fd55e55d1d3c8fed03350cf4387e29c7780adbe52fb",
+      "file": "voiceover/s5-04-986eb000.mp3",
+      "durationInSeconds": 2.900657596371882,
+      "captions": [
+        {
+          "text": "Там",
+          "startMs": 0,
+          "endMs": 240,
+          "timestampMs": 120,
+          "confidence": null
+        },
+        {
+          "text": " всё",
+          "startMs": 300,
+          "endMs": 480,
+          "timestampMs": 390,
+          "confidence": null
+        },
+        {
+          "text": " равно",
+          "startMs": 547,
+          "endMs": 880,
+          "timestampMs": 714,
+          "confidence": null
+        },
+        {
+          "text": " одни",
+          "startMs": 1013,
+          "endMs": 1440,
+          "timestampMs": 1227,
+          "confidence": null
+        },
+        {
+          "text": " твои",
+          "startMs": 1480,
+          "endMs": 1760,
+          "timestampMs": 1620,
+          "confidence": null
+        },
+        {
+          "text": " двойки.",
+          "startMs": 1840,
+          "endMs": 2880,
+          "timestampMs": 2360,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s5-05",
+      "text": "Егор принял взвешенное решение.",
+      "hash": "41090384dbbe17f62360b382fcba7d29c94291678530dfa0984979ad20f5f8be",
+      "file": "voiceover/s5-05-2c1719ff.mp3",
+      "durationInSeconds": 1.9341269841269841,
+      "captions": [
+        {
+          "text": "Егор",
+          "startMs": 0,
+          "endMs": 240,
+          "timestampMs": 120,
+          "confidence": null
+        },
+        {
+          "text": " принял",
+          "startMs": 272,
+          "endMs": 560,
+          "timestampMs": 416,
+          "confidence": null
+        },
+        {
+          "text": " взвешенное",
+          "startMs": 613,
+          "endMs": 1200,
+          "timestampMs": 907,
+          "confidence": null
+        },
+        {
+          "text": " решение.",
+          "startMs": 1280,
+          "endMs": 1920,
+          "timestampMs": 1600,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s6-01",
+      "text": "Кто видел классный журнал?",
+      "hash": "fbfd650c254f250f6596d121d8d5e14acd8044f1ed1c582083ab3014be455c6f",
+      "file": "voiceover/s6-01-0b8ed7da.mp3",
+      "durationInSeconds": 1.9341269841269841,
+      "captions": [
+        {
+          "text": "Кто",
+          "startMs": 0,
+          "endMs": 240,
+          "timestampMs": 120,
+          "confidence": null
+        },
+        {
+          "text": " видел",
+          "startMs": 320,
+          "endMs": 720,
+          "timestampMs": 520,
+          "confidence": null
+        },
+        {
+          "text": " классный",
+          "startMs": 787,
+          "endMs": 1280,
+          "timestampMs": 1034,
+          "confidence": null
+        },
+        {
+          "text": " журнал?",
+          "startMs": 1360,
+          "endMs": 1920,
+          "timestampMs": 1640,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "s6-02",
+      "text": "С тех пор у всего класса нет ни одной двойки. «Егор делает». Подписывайся, засранец.",
+      "hash": "690dbe94b3250d7659b611a7919f09a7520c4ba8f287f07ed9a3994e585e8288",
+      "file": "voiceover/s6-02-8a872613.mp3",
+      "durationInSeconds": 6.819024943310658,
+      "captions": [
+        {
+          "text": "С",
+          "startMs": 0,
+          "endMs": 80,
+          "timestampMs": 40,
+          "confidence": null
+        },
+        {
+          "text": " тех",
+          "startMs": 140,
+          "endMs": 320,
+          "timestampMs": 230,
+          "confidence": null
+        },
+        {
+          "text": " пор",
+          "startMs": 360,
+          "endMs": 480,
+          "timestampMs": 420,
+          "confidence": null
+        },
+        {
+          "text": " у",
+          "startMs": 520,
+          "endMs": 560,
+          "timestampMs": 540,
+          "confidence": null
+        },
+        {
+          "text": " всего",
+          "startMs": 600,
+          "endMs": 800,
+          "timestampMs": 700,
+          "confidence": null
+        },
+        {
+          "text": " класса",
+          "startMs": 867,
+          "endMs": 1280,
+          "timestampMs": 1074,
+          "confidence": null
+        },
+        {
+          "text": " нет",
+          "startMs": 1340,
+          "endMs": 1520,
+          "timestampMs": 1430,
+          "confidence": null
+        },
+        {
+          "text": " ни",
+          "startMs": 1547,
+          "endMs": 1600,
+          "timestampMs": 1574,
+          "confidence": null
+        },
+        {
+          "text": " одной",
+          "startMs": 1653,
+          "endMs": 1920,
+          "timestampMs": 1787,
+          "confidence": null
+        },
+        {
+          "text": " двойки.",
+          "startMs": 2000,
+          "endMs": 3040,
+          "timestampMs": 2520,
+          "confidence": null
+        },
+        {
+          "text": " «Егор",
+          "startMs": 3080,
+          "endMs": 3440,
+          "timestampMs": 3260,
+          "confidence": null
+        },
+        {
+          "text": " делает».",
+          "startMs": 3540,
+          "endMs": 4160,
+          "timestampMs": 3850,
+          "confidence": null
+        },
+        {
+          "text": " Подписывайся,",
+          "startMs": 4420,
+          "endMs": 5920,
+          "timestampMs": 5170,
+          "confidence": null
+        },
+        {
+          "text": " засранец.",
+          "startMs": 5960,
+          "endMs": 6800,
+          "timestampMs": 6380,
           "confidence": null
         }
       ]

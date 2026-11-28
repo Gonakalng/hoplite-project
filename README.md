@@ -1,54 +1,43 @@
-# Remotion + ElevenLabs
+# Егор делает
 
-Videos written in React with [Remotion](https://www.remotion.dev), narrated by [ElevenLabs](https://elevenlabs.io) text-to-speech. Scene lengths and word-by-word captions are derived from the generated audio.
+Мультфильм для канала «Егор делает»: анимация на [Remotion](https://www.remotion.dev) (React), голоса — [ElevenLabs](https://elevenlabs.io).
 
-## Setup
+## Запуск на Windows
 
-```console
-pnpm i
-cp .env.example .env   # then add your ELEVENLABS_API_KEY
-```
+1. Установите [Node.js](https://nodejs.org/) версии LTS (24 или новее), если его ещё нет.
+2. Распакуйте архив, например на рабочий стол.
+3. Дважды щёлкните `windows\start-studio.bat`. В первый раз он скачает зависимости (несколько минут), потом откроет Remotion Studio в браузере.
 
-## Workflow
+Остальные кнопки в папке `windows`:
 
-1. Write the narration in `src/voiceover/script.ts` (one entry per scene).
-2. Generate the audio:
+- `generate-voices.bat` — заново озвучить реплики, которые вы поменяли в сценарии. В первый раз попросит ключ ElevenLabs и сохранит его в файл `.env` (в git он не попадает).
+- `render-video.bat` — собрать готовое видео в `out\episode.mp4`.
 
-   ```console
-   pnpm voiceover
-   ```
+## Где что лежит
 
-   Only scenes whose text or voice changed are sent to ElevenLabs. Pass `--force` to regenerate everything.
+- `src/episode/script.ts` — сценарий: сцены, реплики и какой голос ElevenLabs у какого персонажа.
+- `public/voiceover/` — готовая озвучка (по файлу на реплику) и `manifest.json` с длительностями и таймингом каждого слова.
+- `src/episode/Episode.tsx` — сам ролик: композиция `Episode` в Studio.
+- `src/characters/` — Егор и Степан (спереди, сбоку, сзади), композиции `Characters` и `Turnaround-*`.
+- `src/locations/` — класс, коридор, туалет, кабинки, учительский туалет; композиции `Location-*` и `Locations`.
 
-3. Preview in Remotion Studio, or render:
-
-   ```console
-   pnpm dev
-   pnpm render   # writes out/main.mp4
-   ```
-
-Scenes without up-to-date audio still preview: they are silent, show their text as a static subtitle, and get an estimated length.
-
-## Without an API key: the ElevenLabs MCP server
-
-`.mcp.json` registers ElevenLabs' hosted MCP server (`https://api.elevenlabs.io/v1/mcp`) for Claude Code, so the assistant can generate speech for you while working in this repository. It asks you to approve the server and sign in with your ElevenLabs account through OAuth the first time; no API key is involved. In other MCP clients, add the same URL as a custom connector.
-
-Audio made this way comes back as a temporary download link. Attach it to a scene with:
+## Команды для терминала
 
 ```console
-pnpm voiceover --import intro=<file path or URL>
+pnpm i                    # зависимости
+pnpm dev                  # Remotion Studio
+pnpm voiceover            # озвучить изменённые реплики
+pnpm voiceover --only s3-05   # переозвучить одну реплику
+pnpm voiceover --force    # переозвучить всё
+pnpm render               # out/episode.mp4
 ```
 
-The scene is then sized to that audio. Imported audio has no word timings, so its narration is shown as a static subtitle instead of word-by-word captions.
+Озвучке нужен `ELEVENLABS_API_KEY` с правом Text to Speech: создайте `.env` по образцу `.env.example`. Ключ читается только скриптом озвучки и в видео не попадает.
 
-## How it fits together
+Текст в квадратных скобках в репликах (`[whispers]`, `[shouting]`) — подсказка модели `eleven_v3`, как произносить. Он не озвучивается и не попадает в субтитры.
 
-- `scripts/generate-voiceover.ts` calls ElevenLabs' text-to-speech endpoint with timestamps and writes one MP3 per scene plus `manifest.json` (duration and per-word timings) to `public/voiceover/`. Commit that folder to render without spending credits again.
-- `src/Root.tsx` reads the manifest in `calculateMetadata` and sizes every scene, and the whole composition, to its audio.
-- `src/Main.tsx` plays each scene's audio and animation; `src/Captions.tsx` highlights words as they are spoken.
+`.mcp.json` подключает MCP-сервер ElevenLabs для Claude Code (вход через аккаунт ElevenLabs). Аудио, сделанное там, можно привязать к реплике: `pnpm voiceover --import s3-05=<файл или ссылка>`.
 
-The voice and model are set in `src/voiceover/script.ts` and can be overridden with `ELEVENLABS_VOICE_ID` and `ELEVENLABS_MODEL_ID`. The API key is only read by the Node script and never ends up in the video bundle.
+## Лицензия
 
-## License
-
-Remotion requires a company license for some entities. [Read the terms here](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md).
+Remotion для некоторых компаний требует платную лицензию: [условия](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md). Для одного автора или команды до трёх человек он бесплатный.

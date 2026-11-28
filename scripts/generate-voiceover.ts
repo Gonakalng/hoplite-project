@@ -1,19 +1,21 @@
-// Generates one MP3 per scene with ElevenLabs, plus a manifest holding each
-// clip's duration and word-level captions for Remotion to read.
+// Generates one MP3 per script line with ElevenLabs, in the voice of whoever
+// speaks it, plus a manifest holding each clip's duration and word-level
+// captions for Remotion to read.
 //
-//   pnpm voiceover                         only scenes whose text or voice changed
-//   pnpm voiceover --force                 regenerate everything
-//   pnpm voiceover --import <id>=<source>  use existing audio (file path or URL) for a scene,
-//                                          e.g. a take made with the ElevenLabs MCP server
+//   pnpm voiceover                          only lines whose text or voice changed
+//   pnpm voiceover --force                  regenerate everything
+//   pnpm voiceover --only s2-02,s3-05       regenerate just these lines
+//   pnpm voiceover --import <id>=<source>   use existing audio (file path or URL) for a line,
+//                                           e.g. a take made with the ElevenLabs MCP server
 
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
 import { ALL_FORMATS, FilePathSource, Input } from "mediabunny";
-import { scenes, voice } from "../src/voiceover/script.ts";
+import { allLines, MODEL_ID } from "../src/episode/script.ts";
 import type {
-  SceneVoiceover,
+  LineVoiceover,
   VoiceoverManifest,
 } from "../src/voiceover/types.ts";
 
@@ -30,14 +32,22 @@ type TimestampedSpeech = {
 
 const OUTPUT_DIR = path.join(import.meta.dirname, "..", "public", "voiceover");
 const MANIFEST_PATH = path.join(OUTPUT_DIR, "manifest.json");
+const AUDIO_EXTENSIONS = [".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac"];
 
 const apiKey = process.env.ELEVENLABS_API_KEY;
 const baseUrl = process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io";
-const voiceId = process.env.ELEVENLABS_VOICE_ID || voice.voiceId;
-const modelId = process.env.ELEVENLABS_MODEL_ID || voice.modelId;
+const modelId = process.env.ELEVENLABS_MODEL_ID || MODEL_ID;
 const force = process.argv.includes("--force");
 
-const synthesize = async (text: string): Promise<TimestampedSpeech> => {
+const argValue = (flag: string) => {
+  const i = process.argv.indexOf(flag);
+  return i === -1 ? null : (process.argv[i + 1] ?? "");
+};
+
+const synthesize = async (
+  text: string,
+  voiceId: string,
+): Promise<TimestampedSpeech> => {
   const url = `${baseUrl}/v1/text-to-speech/${voiceId}/with-timestamps?output_format=mp3_44100_128`;
   const response = await fetch(url, {
     method: "POST",
@@ -59,11 +69,13 @@ const synthesize = async (text: string): Promise<TimestampedSpeech> => {
 
 // ElevenLabs times every character; captions want words. Each word keeps its
 // leading space because @remotion/captions is whitespace-sensitive.
+// Delivery cues such as "[whispers]" are not spoken, so they are skipped.
 const alignmentToCaptions = (alignment: Alignment): Caption[] => {
   const captions: Caption[] = [];
   let word = "";
   let startMs = 0;
   let endMs = 0;
+  let inCue = false;
 
   const flush = () => {
     if (word === "") {
@@ -81,6 +93,15 @@ const alignmentToCaptions = (alignment: Alignment): Caption[] => {
   };
 
   alignment.characters.forEach((character, i) => {
+    if (character === "[") {
+      flush();
+      inCue = true;
+      return;
+    }
+    if (inCue) {
+      inCue = character !== "]";
+      return;
+    }
     if (character.trim() === "") {
       flush();
       return;
@@ -113,7 +134,8 @@ const getDurationInSeconds = async (filePath: string) => {
 
 const readManifest = async (): Promise<VoiceoverManifest | null> => {
   try {
-    return JSON.parse(await readFile(MANIFEST_PATH, "utf8"));
+    const manifest = JSON.parse(await readFile(MANIFEST_PATH, "utf8"));
+    return Array.isArray(manifest.lines) ? manifest : null;
   } catch {
     return null;
   }
@@ -125,10 +147,8 @@ const fileExists = (file: string) =>
     () => false,
   );
 
-const AUDIO_EXTENSIONS = [".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac"];
-
-// `--import <sceneId>=<file path or URL>`, repeatable.
-const parseImports = () => {
+// `--import <lineId>=<file path or URL>`, repeatable.
+const parseImports = (ids: string[]) => {
   const imports = new Map<string, string>();
 
   process.argv.forEach((arg, i) => {
@@ -141,12 +161,12 @@ const parseImports = () => {
     const id = value.slice(0, separator);
     const source = value.slice(separator + 1);
     if (separator < 1 || source === "") {
-      throw new Error("Use --import <sceneId>=<file path or URL>.");
+      throw new Error("Use --import <lineId>=<file path or URL>.");
     }
 
-    if (!scenes.some((scene) => scene.id === id)) {
+    if (!ids.includes(id)) {
       throw new Error(
-        `--import: no scene with id "${id}" in src/voiceover/script.ts.`,
+        `--import: no line with id "${id}" in src/episode/script.ts.`,
       );
     }
 
@@ -173,54 +193,69 @@ const readSource = async (source: string) => {
 };
 
 const main = async () => {
-  const imports = parseImports();
-  if (!apiKey && imports.size === 0) {
-    throw new Error(
-      "ELEVENLABS_API_KEY is not set. Copy .env.example to .env and add your key, or pass existing audio with --import <sceneId>=<file path or URL>.",
-    );
-  }
-
-  const ids = scenes.map((scene) => scene.id);
+  const lines = allLines();
+  const ids = lines.map((line) => line.id);
   const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
   if (duplicate) {
-    throw new Error(`Scene id "${duplicate}" is used more than once.`);
+    throw new Error(`Line id "${duplicate}" is used more than once.`);
+  }
+
+  const imports = parseImports(ids);
+  const only = argValue("--only")?.split(",").filter(Boolean) ?? null;
+  const unknown = only?.find((id) => !ids.includes(id));
+  if (unknown) {
+    throw new Error(`--only: no line with id "${unknown}".`);
+  }
+
+  if (!apiKey && imports.size === 0) {
+    throw new Error(
+      "ELEVENLABS_API_KEY is not set. Copy .env.example to .env and add your key, or pass existing audio with --import <lineId>=<file path or URL>.",
+    );
   }
 
   await mkdir(OUTPUT_DIR, { recursive: true });
   const previous = await readManifest();
-  const manifest: VoiceoverManifest = { scenes: [] };
+  const manifest: VoiceoverManifest = { lines: [] };
 
-  // Entries of scenes not processed yet are kept, so a failure midway loses nothing.
+  // Entries of lines not processed yet are kept, so a failure midway loses nothing.
   const saveManifest = async () => {
-    const pending = (previous?.scenes ?? []).filter(
+    const pending = (previous?.lines ?? []).filter(
       (entry) =>
         ids.includes(entry.id) &&
-        !manifest.scenes.some((done) => done.id === entry.id),
+        !manifest.lines.some((done) => done.id === entry.id),
+    );
+    const ordered = [...manifest.lines, ...pending].sort(
+      (a, b) => ids.indexOf(a.id) - ids.indexOf(b.id),
     );
     await writeFile(
       MANIFEST_PATH,
-      JSON.stringify({ scenes: [...manifest.scenes, ...pending] }, null, 2) +
-        "\n",
+      JSON.stringify({ lines: ordered }, null, 2) + "\n",
     );
   };
 
-  for (const scene of scenes) {
+  for (const line of lines) {
     const hash = createHash("sha256")
-      .update(JSON.stringify([scene.text, voiceId, modelId]))
+      .update(JSON.stringify([line.text, line.voiceId, modelId]))
       .digest("hex");
-    const cached = previous?.scenes.find(
-      (entry) => entry.id === scene.id && entry.hash === hash,
+    const cached = previous?.lines.find(
+      (entry) => entry.id === line.id && entry.hash === hash,
     );
-    const importSource = imports.get(scene.id);
+    const importSource = imports.get(line.id);
+    const requested = force || (only?.includes(line.id) ?? false);
 
-    if (!importSource && cached && !force && (await fileExists(cached.file))) {
-      console.log(`✓ ${scene.id} (unchanged)`);
-      manifest.scenes.push(cached);
+    if (
+      !importSource &&
+      !requested &&
+      cached &&
+      (await fileExists(cached.file))
+    ) {
+      console.log(`✓ ${line.id} (unchanged)`);
+      manifest.lines.push(cached);
       continue;
     }
 
-    if (!importSource && !apiKey) {
-      console.log(`– ${scene.id} (no audio: not imported, and no API key set)`);
+    if (!importSource && (!apiKey || (only && !only.includes(line.id)))) {
+      console.log(`– ${line.id} (skipped, no up-to-date audio)`);
       continue;
     }
 
@@ -234,14 +269,14 @@ const main = async () => {
         extension = source.extension.toLowerCase();
       }
     } else {
-      const speech = await synthesize(scene.text);
+      const speech = await synthesize(line.text, line.voiceId);
       audio = Buffer.from(speech.audio_base64, "base64");
       captions = speech.alignment ? alignmentToCaptions(speech.alignment) : [];
     }
 
     // The content hash in the name makes Studio pick up new audio instead of a cached file.
     const contentHash = createHash("sha256").update(audio).digest("hex");
-    const fileName = `${scene.id}-${contentHash.slice(0, 8)}${extension}`;
+    const fileName = `${line.id}-${contentHash.slice(0, 8)}${extension}`;
     const filePath = path.join(OUTPUT_DIR, fileName);
     await writeFile(filePath, audio);
 
@@ -251,31 +286,32 @@ const main = async () => {
     } catch {
       await rm(filePath);
       throw new Error(
-        `The audio for scene "${scene.id}" could not be read as an audio file.`,
+        `The audio for line "${line.id}" could not be read as an audio file.`,
       );
     }
 
-    const entry: SceneVoiceover = {
-      id: scene.id,
-      text: scene.text,
+    const entry: LineVoiceover = {
+      id: line.id,
+      text: line.text,
       hash,
       file: `voiceover/${fileName}`,
       durationInSeconds,
       captions,
     };
-    manifest.scenes.push(entry);
+    manifest.lines.push(entry);
     console.log(
-      `✓ ${scene.id} (${importSource ? "imported" : "generated"}, ${durationInSeconds.toFixed(2)}s)`,
+      `✓ ${line.id} (${importSource ? "imported" : "generated"}, ${durationInSeconds.toFixed(2)}s)`,
     );
 
-    // Save after every scene so a later failure does not waste the credits already spent.
+    // Save after every line so a later failure does not waste the credits already spent.
     await saveManifest();
   }
 
   await saveManifest();
 
+  const finalManifest = await readManifest();
   const keep = new Set(
-    manifest.scenes.map((entry) => path.basename(entry.file)),
+    (finalManifest?.lines ?? []).map((entry) => path.basename(entry.file)),
   );
   for (const file of await readdir(OUTPUT_DIR)) {
     if (file !== "manifest.json" && !keep.has(file)) {
