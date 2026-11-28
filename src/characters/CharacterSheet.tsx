@@ -1,16 +1,35 @@
 import React from "react";
 import { AbsoluteFill } from "remotion";
 import { fontFamily } from "../fonts";
-import { OUTLINE, PX_PER_CM } from "./Character";
-import { Egor, egorLook } from "./Egor";
-import { Stepan, stepanLook } from "./Stepan";
+import { Egor, EGOR_HEIGHT_CM } from "./Egor";
+import { Stepan, STEPAN_HEIGHT_CM } from "./Stepan";
+import { PX_PER_CM } from "./svg";
 
-const SCALE = 0.8;
-const FLOOR_Y = 950;
-const EGOR_X = 772;
-const STEPAN_X = 1148;
+const INK = "#24211d";
+const MUTED = "#6f675c";
+const FLOOR_Y = 1000;
+const SCALE = 0.9;
+const EGOR_X = 765;
+const STEPAN_X = 1155;
 
-const headTopY = (heightCm: number) => FLOOR_Y - heightCm * PX_PER_CM * SCALE;
+const crownY = (heightCm: number) => FLOOR_Y - heightCm * PX_PER_CM * SCALE;
+
+// Matches the default box of <Figure>: 230 units either side, 80 above the head.
+const BodyAt: React.FC<{
+  x: number;
+  heightCm: number;
+  children: React.ReactNode;
+}> = ({ x, heightCm, children }) => (
+  <div
+    style={{
+      position: "absolute",
+      left: x - 230 * SCALE,
+      top: FLOOR_Y - (heightCm * PX_PER_CM + 80) * SCALE,
+    }}
+  >
+    {children}
+  </div>
+);
 
 const Card: React.FC<{
   left: number;
@@ -18,31 +37,34 @@ const Card: React.FC<{
   role: string;
   accent: string;
   traits: string[];
-}> = ({ left, name, role, accent, traits }) => (
-  <div
-    style={{
-      position: "absolute",
-      left,
-      top: 330,
-      width: 440,
-      boxSizing: "border-box",
-      padding: "34px 36px 38px",
-      borderRadius: 30,
-      border: `7px solid ${OUTLINE}`,
-      backgroundColor: "#fffdf6",
-      color: OUTLINE,
-    }}
-  >
-    <div style={{ fontSize: 78, fontWeight: 800, lineHeight: 1 }}>{name}</div>
+  portrait: React.ReactNode;
+}> = ({ left, name, role, accent, traits, portrait }) => (
+  <div style={{ position: "absolute", left, top: 120, width: 400, color: INK }}>
+    <div
+      style={{
+        height: 362,
+        borderRadius: 24,
+        overflow: "hidden",
+        background: "linear-gradient(180deg, #e2dbcf 0%, #c7bdae 100%)",
+        boxShadow: "0 18px 40px rgba(40, 30, 20, 0.18)",
+      }}
+    >
+      {portrait}
+    </div>
+    <div
+      style={{ marginTop: 26, fontSize: 64, fontWeight: 800, lineHeight: 1 }}
+    >
+      {name}
+    </div>
     <div
       style={{
         display: "inline-block",
-        marginTop: 16,
-        padding: "6px 18px",
+        marginTop: 14,
+        padding: "6px 16px",
         borderRadius: 999,
         backgroundColor: accent,
         color: "#ffffff",
-        fontSize: 30,
+        fontSize: 26,
         fontWeight: 800,
       }}
     >
@@ -50,9 +72,9 @@ const Card: React.FC<{
     </div>
     <ul
       style={{
-        margin: "26px 0 0",
-        paddingLeft: 30,
-        fontSize: 32,
+        margin: "20px 0 0",
+        paddingLeft: 26,
+        fontSize: 25,
         fontWeight: 500,
         lineHeight: 1.45,
       }}
@@ -64,51 +86,40 @@ const Card: React.FC<{
   </div>
 );
 
-const HeightMark: React.FC<{
-  heightCm: number;
-  label: string;
-  align: "left" | "right";
-}> = ({ heightCm, label, align }) => (
+const HeightMark: React.FC<{ heightCm: number }> = ({ heightCm }) => (
   <div
     style={{
       position: "absolute",
-      left: 588,
-      width: 1208,
-      top: headTopY(heightCm),
-      borderTop: `5px dashed ${OUTLINE}`,
-      opacity: 0.55,
+      left: 560,
+      width: 820,
+      top: crownY(heightCm),
+      borderTop: `3px dashed ${MUTED}`,
+      opacity: 0.6,
     }}
   >
     <div
       style={{
         position: "absolute",
-        [align]: 0,
-        bottom: 10,
-        fontSize: 30,
+        right: 0,
+        bottom: 6,
+        fontSize: 24,
         fontWeight: 800,
-        color: OUTLINE,
+        color: MUTED,
       }}
     >
-      {label}
+      {heightCm} см
     </div>
   </div>
 );
 
 export const CharacterSheet: React.FC = () => {
   return (
-    <AbsoluteFill style={{ backgroundColor: "#f4ecd8", fontFamily }}>
-      {/* School corridor: painted wall panel and floor */}
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: 560,
-          height: FLOOR_Y - 560,
-          backgroundColor: "#a8cfae",
-          borderTop: "10px solid #7fae88",
-        }}
-      />
+    <AbsoluteFill
+      style={{
+        background: "linear-gradient(180deg, #efeae1 0%, #ddd5c8 100%)",
+        fontFamily,
+      }}
+    >
       <div
         style={{
           position: "absolute",
@@ -116,94 +127,68 @@ export const CharacterSheet: React.FC = () => {
           right: 0,
           top: FLOOR_Y,
           bottom: 0,
-          backgroundColor: "#d2b48c",
-          borderTop: `7px solid ${OUTLINE}`,
+          background: "linear-gradient(180deg, #cbc2b3 0%, #bfb5a5 100%)",
         }}
       />
-
       <div
         style={{
           position: "absolute",
-          left: 124,
-          top: 56,
-          fontSize: 46,
+          left: 70,
+          top: 44,
+          fontSize: 40,
           fontWeight: 800,
-          letterSpacing: 3,
-          color: OUTLINE,
+          letterSpacing: 2,
+          color: INK,
         }}
       >
-        ЕГОР ДЕЛАЕТ · ПЕРСОНАЖИ
+        ЕГОР ДЕЛАЕТ
+        <span style={{ fontWeight: 500, color: MUTED }}> · персонажи</span>
       </div>
 
-      <HeightMark
-        heightCm={egorLook.heightCm}
-        label={`≈ ${egorLook.heightCm} см`}
-        align="right"
-      />
-      <HeightMark
-        heightCm={stepanLook.heightCm}
-        label={`${stepanLook.heightCm} см`}
-        align="right"
-      />
+      <HeightMark heightCm={EGOR_HEIGHT_CM} />
+      <HeightMark heightCm={STEPAN_HEIGHT_CM} />
 
-      {[EGOR_X, STEPAN_X].map((x) => (
-        <div
-          key={x}
-          style={{
-            position: "absolute",
-            left: x - 150,
-            top: FLOOR_Y - 8,
-            width: 300,
-            height: 34,
-            borderRadius: "50%",
-            backgroundColor: "rgba(0, 0, 0, 0.18)",
-          }}
-        />
-      ))}
-
-      <div
-        style={{
-          position: "absolute",
-          left: EGOR_X,
-          bottom: 1080 - FLOOR_Y - 6 * SCALE,
-          translate: "-50% 0",
-        }}
-      >
+      <BodyAt x={EGOR_X} heightCm={EGOR_HEIGHT_CM}>
         <Egor scale={SCALE} />
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          left: STEPAN_X,
-          bottom: 1080 - FLOOR_Y - 6 * SCALE,
-          translate: "-50% 0",
-        }}
-      >
+      </BodyAt>
+      <BodyAt x={STEPAN_X} heightCm={STEPAN_HEIGHT_CM}>
         <Stepan scale={SCALE} />
-      </div>
+      </BodyAt>
 
       <Card
-        left={124}
+        left={70}
         name="ЕГОР"
         role="главный герой"
-        accent="#2f6fd6"
+        accent="#c8302f"
+        portrait={
+          <Egor
+            scale={400 / 254}
+            crop={{ x: -117, y: -967, width: 254, height: 230 }}
+          />
+        }
         traits={[
-          "высокий, ≈185 см",
+          "рост ≈185 см",
           "русые волосы средней длины",
-          "кепка набекрень",
-          "вечно влипает в истории",
+          "кепка Blackhawks набок",
+          "бомбер, футболка, джинсы",
         ]}
       />
       <Card
-        left={1356}
+        left={1450}
         name="СТЕПАН"
         role="подстрекатель"
-        accent="#c0392b"
+        accent="#2b2b33"
+        portrait={
+          <Stepan
+            scale={400 / 254}
+            crop={{ x: -127, y: -885, width: 254, height: 230 }}
+          />
+        }
         traits={[
           "рост 170 см",
-          "чёрные волосы",
-          "наглая ухмылка",
-          "хулиган с пластырем",
+          "чёрный короткий кроп, фейд",
+          "прищур, ухмылка, шрам",
+          "спортивка, руки в карманах",
         ]}
       />
     </AbsoluteFill>
