@@ -69,6 +69,8 @@ export type EpisodeShot = {
   onScreen?: string;
   /** Stage direction, not spoken. */
   action?: string;
+  /** The class register is missing from the teacher's desk. */
+  registerGone?: boolean;
   lines: EpisodeLine[];
 };
 
@@ -224,6 +226,7 @@ export const episode: EpisodeShot[] = [
     id: "s6",
     title: "Класс",
     location: "classroom",
+    registerGone: true,
     lines: [
       {
         id: "s6-01",

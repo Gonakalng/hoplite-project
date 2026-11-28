@@ -83,6 +83,31 @@ export const capGeometry = ({
   const visible = (azimuth: number, min: number) =>
     Math.cos(azimuth + turn) > min;
 
+  // Rear opening of the snapback: an arch on the back panel above the strap.
+  const W = 0.46;
+  const U = 0.56;
+  const strapU = 0.14;
+  const back = visible(Math.PI, 0.08)
+    ? {
+        opening: poly([
+          ...steps(0, Math.PI, 32).map((t) =>
+            onDome(Math.PI + W * Math.cos(t), U * Math.sin(t)),
+          ),
+          ...steps(-W, W, 12).map((w) => onDome(Math.PI + w, 0)),
+        ]),
+        strap: poly([
+          ...steps(-W - 0.06, W + 0.06, 24).map((w) =>
+            onDome(Math.PI + w, strapU),
+          ),
+          ...steps(W + 0.06, -W - 0.06, 24).map((w) => onDome(Math.PI + w, 0)),
+        ]),
+        snaps: steps(-W * 0.72, W * 0.72, 5).map((w) => ({
+          at: onDome(Math.PI + w, strapU / 2),
+          squash: Math.max(0.2, Math.cos(Math.PI + w + turn)),
+        })),
+      }
+    : null;
+
   return {
     crown: poly([...top, ...frontBand]),
     brimTop: poly([...outer, ...attach]),
@@ -106,7 +131,10 @@ export const capGeometry = ({
       .filter((a) => visible(a, 0.02))
       .map((a) =>
         poly(
-          steps(0, Math.PI / 2, 24).map((u) => onDome(a, u)),
+          // The back seam starts above the strap opening.
+          steps(Math.abs(a - Math.PI) < 1e-6 ? U : 0, Math.PI / 2, 24).map(
+            (u) => onDome(a, u),
+          ),
           false,
         ),
       ),
@@ -115,7 +143,10 @@ export const capGeometry = ({
       .filter((a) => visible(a, 0.25))
       .map((a) => ({ at: onDome(a, 0.66), squash: Math.cos(a + turn) })),
     button: project(0, H, 0),
-    logo: frame(0, 0.42),
-    sideBadge: frame(rad(-100), 0.22),
+    // Only set while the panel faces the viewer; hidden at grazing angles,
+    // where the flat patch would poke past the dome.
+    logo: visible(0, 0.3) ? frame(0, 0.42) : null,
+    sideBadge: visible(rad(-100), 0.3) ? frame(rad(-100), 0.22) : null,
+    back,
   };
 };

@@ -1,37 +1,31 @@
 import React from "react";
 import { Eye, Sneaker, StripeEdge } from "./parts";
-import { Crop, Figure, Line, mirror, Part, Pt, smooth, Soft } from "./svg";
+import { StepanBack } from "./stepan/Back";
+import {
+  hair,
+  HEAD_K,
+  HEAD_Y,
+  shoe,
+  skin,
+  STEPAN_HEIGHT_CM,
+  suit,
+  tee,
+} from "./stepan/palette";
+import { StepanSide } from "./stepan/Side";
+import { StepanThreeQuarter } from "./stepan/ThreeQuarter";
+import {
+  Crop,
+  Figure,
+  Line,
+  mirror,
+  Part,
+  Pt,
+  smooth,
+  Soft,
+  View,
+} from "./svg";
 
-export const STEPAN_HEIGHT_CM = 170;
-
-// Body units: floor at y = 0, crown at -850; the head is 1/6.6 of his height.
-const HEAD_K = 850 / 6.6 / 407;
-const HEAD_Y = -850 + 205 * HEAD_K;
-
-const skin = {
-  base: "#e8b994",
-  shade: "#c99270",
-  deep: "#a66b4e",
-  line: "#93603f",
-  lip: "#bd7a66",
-};
-const hair = { base: "#18171c", hi: "#44434f" };
-const suit = {
-  base: "#212128",
-  hi: "#454552",
-  shade: "#0f0f13",
-  stripe: "#ececef",
-  stripeShade: "#b5b5bb",
-  line: "#09090b",
-  zip: "#9a9aa3",
-};
-const tee = { base: "#f1efea", shade: "#cfcac1" };
-const shoe = {
-  upper: "#1d1d22",
-  shade: "#08080a",
-  sole: "#f1f0ec",
-  line: "#000000",
-};
+export { STEPAN_HEIGHT_CM };
 
 // ---------- Head ----------
 
@@ -749,11 +743,8 @@ const Arm: React.FC<{ side: 1 | -1 }> = ({ side: s }) => (
   </>
 );
 
-export const Stepan: React.FC<{ scale?: number; crop?: Crop }> = ({
-  scale,
-  crop,
-}) => (
-  <Figure heightCm={STEPAN_HEIGHT_CM} scale={scale} crop={crop}>
+const StepanFront: React.FC = () => (
+  <>
     <Soft>
       <ellipse cx={0} cy={0} rx={128} ry={10} fill="#000000" opacity={0.22} />
     </Soft>
@@ -768,5 +759,25 @@ export const Stepan: React.FC<{ scale?: number; crop?: Crop }> = ({
     <g transform={`translate(0 ${HEAD_Y}) scale(${HEAD_K})`}>
       <StepanHead />
     </g>
-  </Figure>
+  </>
 );
+
+const VIEWS: Record<View, React.FC> = {
+  front: StepanFront,
+  threeQuarter: StepanThreeQuarter,
+  side: StepanSide,
+  back: StepanBack,
+};
+
+export const Stepan: React.FC<{
+  view?: View;
+  scale?: number;
+  crop?: Crop;
+}> = ({ view = "front", scale, crop }) => {
+  const Body = VIEWS[view];
+  return (
+    <Figure heightCm={STEPAN_HEIGHT_CM} scale={scale} crop={crop}>
+      <Body />
+    </Figure>
+  );
+};

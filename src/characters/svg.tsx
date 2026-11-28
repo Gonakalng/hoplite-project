@@ -4,6 +4,8 @@ export const PX_PER_CM = 5;
 
 export type Pt = [number, number];
 export type Crop = { x: number; y: number; width: number; height: number };
+/** Turnaround view; three-quarter and side views face screen right. */
+export type View = "front" | "threeQuarter" | "side" | "back";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 

@@ -1,58 +1,34 @@
 import React from "react";
 import { capGeometry } from "./cap";
-import { CapLogo, SideBadge } from "./CapLogo";
+import { EgorBack } from "./egor/Back";
+import {
+  EGOR_HEIGHT_CM,
+  hair,
+  HEAD_K,
+  HEAD_Y,
+  jacket,
+  jeans,
+  shoe,
+  skin,
+  tee,
+} from "./egor/palette";
+import { EgorSide } from "./egor/Side";
+import { Snapback } from "./egor/Snapback";
+import { EgorThreeQuarter } from "./egor/ThreeQuarter";
 import { Eye, Hand, Sneaker } from "./parts";
-import { Crop, Figure, Line, mirror, Part, Pt, smooth, Soft } from "./svg";
+import {
+  Crop,
+  Figure,
+  Line,
+  mirror,
+  Part,
+  Pt,
+  smooth,
+  Soft,
+  View,
+} from "./svg";
 
-export const EGOR_HEIGHT_CM = 185;
-
-// Body units: floor at y = 0, crown of the head at -925. The head is drawn in
-// head units (crown -205, chin 202) and scaled to 1/6.8 of his height.
-const HEAD_K = 925 / 6.8 / 407;
-const HEAD_Y = -925 + 205 * HEAD_K;
-
-const skin = {
-  base: "#efc4a2",
-  shade: "#d49c7d",
-  deep: "#b0765a",
-  line: "#9c6449",
-  blush: "#e39b86",
-  lip: "#c98472",
-};
-const hair = {
-  base: "#b48751",
-  shade: "#8a6236",
-  hi: "#d9b27c",
-  line: "#5e4225",
-};
-const cap = {
-  base: "#1c1c21",
-  hi: "#45454f",
-  seam: "#34343c",
-  edge: "#0b0b0e",
-};
-const jacket = {
-  base: "#262930",
-  hi: "#4a505c",
-  shade: "#121317",
-  rib: "#1c1e23",
-  lining: "#e57a2c",
-  line: "#0d0e11",
-};
-const tee = { base: "#f3f1ec", shade: "#cfc9bf", line: "#b9b3a8" };
-const jeans = {
-  base: "#45618a",
-  shade: "#2a3f5e",
-  hi: "#7192bb",
-  thread: "#c89a52",
-  line: "#22324a",
-};
-const shoe = {
-  upper: "#f4f3ef",
-  shade: "#c9c6be",
-  sole: "#ffffff",
-  line: "#8f8b82",
-};
+export { EGOR_HEIGHT_CM };
 
 // ---------- Head ----------
 
@@ -416,73 +392,7 @@ const EgorHead: React.FC = () => (
     </Part>
 
     {/* Black snapback, turned so the flat visor points off to the side */}
-    <path d={CAP.brimEdge} fill={cap.edge} />
-    <Part d={CAP.brimTop} fill={cap.base} line={cap.edge} lineWidth={3}>
-      {CAP.brimStitches.map((d) => (
-        <Line key={d} d={d} color={cap.seam} width={2} dash="5 4" />
-      ))}
-      <Soft level="head">
-        <ellipse
-          cx={20}
-          cy={-66}
-          rx={110}
-          ry={14}
-          fill={cap.hi}
-          opacity={0.5}
-        />
-      </Soft>
-    </Part>
-    <Part d={CAP.crown} fill={cap.base} line={cap.edge} lineWidth={3}>
-      <Soft level="head">
-        <ellipse
-          cx={-70}
-          cy={-200}
-          rx={70}
-          ry={42}
-          fill={cap.hi}
-          opacity={0.8}
-        />
-        <rect
-          x={80}
-          y={-300}
-          width={120}
-          height={240}
-          fill="#000000"
-          opacity={0.45}
-        />
-      </Soft>
-      {CAP.seams.map((d) => (
-        <Line key={d} d={d} color={cap.seam} width={2.5} />
-      ))}
-      <Line d={CAP.bandStitch} color={cap.seam} width={2} dash="5 4" />
-      {CAP.eyelets.map(({ at: [x, y], squash }) => (
-        <ellipse
-          key={`${x}`}
-          cx={x}
-          cy={y}
-          rx={4.5 * squash}
-          ry={4.5}
-          fill={cap.edge}
-          stroke={cap.seam}
-          strokeWidth={1.5}
-        />
-      ))}
-    </Part>
-    <g transform={CAP.logo}>
-      <CapLogo />
-    </g>
-    <g transform={CAP.sideBadge}>
-      <SideBadge />
-    </g>
-    <ellipse
-      cx={CAP.button[0]}
-      cy={CAP.button[1]}
-      rx={13}
-      ry={7}
-      fill={cap.base}
-      stroke={cap.edge}
-      strokeWidth={3}
-    />
+    <Snapback geo={CAP} />
   </g>
 );
 
@@ -987,11 +897,8 @@ const Arms: React.FC = () => (
   </>
 );
 
-export const Egor: React.FC<{ scale?: number; crop?: Crop }> = ({
-  scale,
-  crop,
-}) => (
-  <Figure heightCm={EGOR_HEIGHT_CM} scale={scale} crop={crop}>
+const EgorFront: React.FC = () => (
+  <>
     <Soft>
       <ellipse cx={0} cy={0} rx={130} ry={10} fill="#000000" opacity={0.22} />
     </Soft>
@@ -1005,5 +912,25 @@ export const Egor: React.FC<{ scale?: number; crop?: Crop }> = ({
     <g transform={`translate(0 ${HEAD_Y}) scale(${HEAD_K})`}>
       <EgorHead />
     </g>
-  </Figure>
+  </>
 );
+
+const VIEWS: Record<View, React.FC> = {
+  front: EgorFront,
+  threeQuarter: EgorThreeQuarter,
+  side: EgorSide,
+  back: EgorBack,
+};
+
+export const Egor: React.FC<{ view?: View; scale?: number; crop?: Crop }> = ({
+  view = "front",
+  scale,
+  crop,
+}) => {
+  const Body = VIEWS[view];
+  return (
+    <Figure heightCm={EGOR_HEIGHT_CM} scale={scale} crop={crop}>
+      <Body />
+    </Figure>
+  );
+};

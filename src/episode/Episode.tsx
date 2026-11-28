@@ -160,7 +160,7 @@ const Shot: React.FC<{ shot: TimedShot; index: number }> = ({
 
   return (
     <AbsoluteFill>
-      <Backdrop location={shot.location} />
+      <Backdrop location={shot.location} registerGone={shot.registerGone} />
       <AbsoluteFill
         style={{
           background:
