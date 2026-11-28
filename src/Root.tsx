@@ -5,6 +5,8 @@ import {
   Still,
 } from "remotion";
 import { CharacterSheet } from "./characters/CharacterSheet";
+import { TurnaroundStills } from "./characters/turnaround";
+import { LocationStills } from "./locations";
 import { Main, MainProps } from "./Main";
 import { scenes } from "./voiceover/script";
 import { VoiceoverManifest } from "./voiceover/types";
@@ -82,6 +84,8 @@ export const RemotionRoot: React.FC = () => {
         width={1920}
         height={1080}
       />
+      <TurnaroundStills />
+      <LocationStills />
     </>
   );
 };
