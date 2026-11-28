@@ -30,6 +30,7 @@
   "scripts": {
     "dev": "remotion studio",
     "voiceover": "node --env-file-if-exists=.env scripts/generate-voiceover.ts",
+    "backgrounds": "node scripts/render-backgrounds.ts",
     "render": "remotion render Episode out/episode.mp4",
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",

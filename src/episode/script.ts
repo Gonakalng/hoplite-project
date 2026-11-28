@@ -45,40 +45,32 @@ export const cast: Record<SpeakerId, CastMember> = {
   },
 };
 
-export type LocationId =
-  | "classroom"
-  | "corridor"
-  | "restroom"
-  | "booth1"
-  | "booth2"
-  | "booth3"
-  | "teacherToilet";
-
 export type EpisodeLine = {
   /** Stable identifier, used for the audio file name. */
   id: string;
   speaker: SpeakerId;
   text: string;
+  /** Extra silence after this line, in seconds. */
+  pauseAfter?: number;
 };
 
 export type EpisodeShot = {
   id: string;
   title: string;
-  location: LocationId;
   /** Big on-screen caption, part of the joke. */
   onScreen?: string;
-  /** Stage direction, not spoken. */
-  action?: string;
-  /** The class register is missing from the teacher's desk. */
-  registerGone?: boolean;
+  /** Seconds of picture before the first line; default 0.5. */
+  leadIn?: number;
+  /** Seconds of picture after the last line; default 0.8. */
+  tail?: number;
   lines: EpisodeLine[];
 };
 
 export const episode: EpisodeShot[] = [
   {
     id: "s1",
+    leadIn: 1.8,
     title: "Урок",
-    location: "classroom",
     onScreen: "УРОВЕНЬ УГРОЗЫ: ПИЗДЕЦ",
     lines: [
       {
@@ -96,7 +88,6 @@ export const episode: EpisodeShot[] = [
   {
     id: "s2",
     title: "Степан",
-    location: "classroom",
     onScreen: "СТЕПАН. ПОДСТРЕКАТЕЛЬ. МУДАК",
     lines: [
       {
@@ -123,8 +114,8 @@ export const episode: EpisodeShot[] = [
   },
   {
     id: "s3a",
+    leadIn: 1.7,
     title: "Кабинка первая",
-    location: "booth1",
     lines: [
       { id: "s3-01", speaker: "narrator", text: "Кабинка первая." },
       { id: "s3-02", speaker: "egor", text: "Тут нет двери. Вообще." },
@@ -134,7 +125,6 @@ export const episode: EpisodeShot[] = [
   {
     id: "s3b",
     title: "Кабинка вторая",
-    location: "booth2",
     lines: [
       { id: "s3-04", speaker: "narrator", text: "Кабинка вторая." },
       {
@@ -148,7 +138,6 @@ export const episode: EpisodeShot[] = [
   {
     id: "s3c",
     title: "Кабинка третья",
-    location: "booth3",
     onScreen: "НЕ СМЫТО С 2019 ГОДА",
     lines: [
       { id: "s3-07", speaker: "narrator", text: "Кабинка третья." },
@@ -162,7 +151,6 @@ export const episode: EpisodeShot[] = [
   {
     id: "s4a",
     title: "Учительский туалет",
-    location: "corridor",
     lines: [
       {
         id: "s4-01",
@@ -180,24 +168,27 @@ export const episode: EpisodeShot[] = [
   {
     id: "s4b",
     title: "Четыре секунды счастья",
-    location: "teacherToilet",
     onScreen: "ДИРЕКТОР. ТОЖЕ ЕЛ КОТЛЕТУ",
-    action: "Стук в дверь.",
     lines: [
       {
         id: "s4-04",
         speaker: "narrator",
+        pauseAfter: 0.6,
         text: "Егор сел. И впервые за день почувствовал счастье. Ровно четыре секунды.",
       },
-      { id: "s4-05", speaker: "director", text: "[shouting] Занято?!" },
+      {
+        id: "s4-05",
+        speaker: "director",
+        pauseAfter: 0.8,
+        text: "[shouting] Занято?!",
+      },
       { id: "s4-06", speaker: "egor", text: "[deep voice] Занято!" },
     ],
   },
   {
     id: "s5",
+    tail: 2,
     title: "Бумаги нет",
-    location: "teacherToilet",
-    action: "Под дверь пролезает классный журнал.",
     lines: [
       {
         id: "s5-01",
@@ -224,9 +215,8 @@ export const episode: EpisodeShot[] = [
   },
   {
     id: "s6",
+    tail: 3.2,
     title: "Класс",
-    location: "classroom",
-    registerGone: true,
     lines: [
       {
         id: "s6-01",
