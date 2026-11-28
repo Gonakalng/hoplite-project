@@ -11,6 +11,7 @@
   "dependencies": {
     "@remotion/captions": "4.0.547",
     "@remotion/cli": "4.0.547",
+    "@remotion/google-fonts": "4.0.547",
     "@remotion/media": "4.0.547",
     "mediabunny": "1.66.0",
     "react": "19.3.1",

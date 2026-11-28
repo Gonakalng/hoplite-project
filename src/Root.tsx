@@ -1,4 +1,10 @@
-import { CalculateMetadataFunction, Composition, staticFile } from "remotion";
+import {
+  CalculateMetadataFunction,
+  Composition,
+  staticFile,
+  Still,
+} from "remotion";
+import { CharacterSheet } from "./characters/CharacterSheet";
 import { Main, MainProps } from "./Main";
 import { scenes } from "./voiceover/script";
 import { VoiceoverManifest } from "./voiceover/types";
@@ -59,15 +65,23 @@ const calculateMetadata: CalculateMetadataFunction<MainProps> = async ({
 
 export const RemotionRoot: React.FC = () => {
   return (
-    <Composition
-      id="Main"
-      component={Main}
-      durationInFrames={1}
-      fps={FPS}
-      width={1920}
-      height={1080}
-      defaultProps={{ scenes: [] }}
-      calculateMetadata={calculateMetadata}
-    />
+    <>
+      <Composition
+        id="Main"
+        component={Main}
+        durationInFrames={1}
+        fps={FPS}
+        width={1920}
+        height={1080}
+        defaultProps={{ scenes: [] }}
+        calculateMetadata={calculateMetadata}
+      />
+      <Still
+        id="Characters"
+        component={CharacterSheet}
+        width={1920}
+        height={1080}
+      />
+    </>
   );
 };
