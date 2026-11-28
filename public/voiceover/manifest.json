@@ -1,3 +1,248 @@
 {
-  "scenes": []
+  "scenes": [
+    {
+      "id": "intro",
+      "text": "This video is written in React and narrated by ElevenLabs.",
+      "hash": "133da07c525c87a71064b469e7bb2c4fefd7dfe8e6869bdbb3cdec6e173a30e7",
+      "file": "voiceover/intro-cf9415d9.mp3",
+      "durationInSeconds": 3.449229024943311,
+      "captions": [
+        {
+          "text": "This",
+          "startMs": 0,
+          "endMs": 232,
+          "timestampMs": 116,
+          "confidence": null
+        },
+        {
+          "text": " video",
+          "startMs": 290,
+          "endMs": 580,
+          "timestampMs": 435,
+          "confidence": null
+        },
+        {
+          "text": " is",
+          "startMs": 650,
+          "endMs": 720,
+          "timestampMs": 685,
+          "confidence": null
+        },
+        {
+          "text": " written",
+          "startMs": 755,
+          "endMs": 1022,
+          "timestampMs": 889,
+          "confidence": null
+        },
+        {
+          "text": " in",
+          "startMs": 1091,
+          "endMs": 1173,
+          "timestampMs": 1132,
+          "confidence": null
+        },
+        {
+          "text": " React",
+          "startMs": 1242,
+          "endMs": 1637,
+          "timestampMs": 1440,
+          "confidence": null
+        },
+        {
+          "text": " and",
+          "startMs": 1683,
+          "endMs": 1788,
+          "timestampMs": 1736,
+          "confidence": null
+        },
+        {
+          "text": " narrated",
+          "startMs": 1846,
+          "endMs": 2229,
+          "timestampMs": 2038,
+          "confidence": null
+        },
+        {
+          "text": " by",
+          "startMs": 2276,
+          "endMs": 2368,
+          "timestampMs": 2322,
+          "confidence": null
+        },
+        {
+          "text": " ElevenLabs.",
+          "startMs": 2438,
+          "endMs": 3437,
+          "timestampMs": 2938,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "workflow",
+      "text": "Edit the script, run one command, and every scene gets a fresh voiceover.",
+      "hash": "5747bd851461b3582a631b32c40815c1d7539a5d6def28f93f8ae1fc8f6f5490",
+      "file": "voiceover/workflow-d779bdfa.mp3",
+      "durationInSeconds": 4.468004535147393,
+      "captions": [
+        {
+          "text": "Edit",
+          "startMs": 0,
+          "endMs": 290,
+          "timestampMs": 145,
+          "confidence": null
+        },
+        {
+          "text": " the",
+          "startMs": 325,
+          "endMs": 395,
+          "timestampMs": 360,
+          "confidence": null
+        },
+        {
+          "text": " script,",
+          "startMs": 441,
+          "endMs": 894,
+          "timestampMs": 668,
+          "confidence": null
+        },
+        {
+          "text": " run",
+          "startMs": 1010,
+          "endMs": 1207,
+          "timestampMs": 1109,
+          "confidence": null
+        },
+        {
+          "text": " one",
+          "startMs": 1289,
+          "endMs": 1463,
+          "timestampMs": 1376,
+          "confidence": null
+        },
+        {
+          "text": " command,",
+          "startMs": 1509,
+          "endMs": 2055,
+          "timestampMs": 1782,
+          "confidence": null
+        },
+        {
+          "text": " and",
+          "startMs": 2171,
+          "endMs": 2310,
+          "timestampMs": 2241,
+          "confidence": null
+        },
+        {
+          "text": " every",
+          "startMs": 2380,
+          "endMs": 2577,
+          "timestampMs": 2479,
+          "confidence": null
+        },
+        {
+          "text": " scene",
+          "startMs": 2635,
+          "endMs": 2891,
+          "timestampMs": 2763,
+          "confidence": null
+        },
+        {
+          "text": " gets",
+          "startMs": 2937,
+          "endMs": 3100,
+          "timestampMs": 3019,
+          "confidence": null
+        },
+        {
+          "text": " a",
+          "startMs": 3135,
+          "endMs": 3158,
+          "timestampMs": 3147,
+          "confidence": null
+        },
+        {
+          "text": " fresh",
+          "startMs": 3216,
+          "endMs": 3448,
+          "timestampMs": 3332,
+          "confidence": null
+        },
+        {
+          "text": " voiceover.",
+          "startMs": 3506,
+          "endMs": 4458,
+          "timestampMs": 3982,
+          "confidence": null
+        }
+      ]
+    },
+    {
+      "id": "sync",
+      "text": "Scene lengths and captions follow the audio automatically.",
+      "hash": "da5bd7e2665a003aab7bebb26ebc96a21775c4b490a52dfa9007097ff122c0bf",
+      "file": "voiceover/sync-775c2ce8.mp3",
+      "durationInSeconds": 3.396984126984127,
+      "captions": [
+        {
+          "text": "Scene",
+          "startMs": 0,
+          "endMs": 348,
+          "timestampMs": 174,
+          "confidence": null
+        },
+        {
+          "text": " lengths",
+          "startMs": 395,
+          "endMs": 720,
+          "timestampMs": 558,
+          "confidence": null
+        },
+        {
+          "text": " and",
+          "startMs": 755,
+          "endMs": 848,
+          "timestampMs": 802,
+          "confidence": null
+        },
+        {
+          "text": " captions",
+          "startMs": 906,
+          "endMs": 1405,
+          "timestampMs": 1156,
+          "confidence": null
+        },
+        {
+          "text": " follow",
+          "startMs": 1463,
+          "endMs": 1695,
+          "timestampMs": 1579,
+          "confidence": null
+        },
+        {
+          "text": " the",
+          "startMs": 1753,
+          "endMs": 1823,
+          "timestampMs": 1788,
+          "confidence": null
+        },
+        {
+          "text": " audio",
+          "startMs": 1892,
+          "endMs": 2206,
+          "timestampMs": 2049,
+          "confidence": null
+        },
+        {
+          "text": " automatically.",
+          "startMs": 2276,
+          "endMs": 3390,
+          "timestampMs": 2833,
+          "confidence": null
+        }
+      ]
+    }
+  ]
 }
