@@ -25,7 +25,7 @@ test("names the moment after the line said right before it", () => {
 
 test("long lines are cut with an ellipsis", () => {
   const captions = speech(20000, "ну вот например альтушка стоит на светофоре и смотрит на меня");
-  assert.equal(momentTitle(captions, 24000), "НУ ВОТ НАПРИМЕР АЛЬТУШКА СТОИТ НА СВЕТОФОРЕ...");
+  assert.equal(momentTitle(captions, 24000), "НУ ВОТ НАПРИМЕР АЛЬТУШКА СТОИТ...");
 });
 
 test("no title without speech near the moment", () => {

@@ -100,7 +100,7 @@ function sentences(captions: Caption[]): Sentence[] {
 
 // The clip's name: what the streamer said right at the moment, as stream-clip
 // channels do. `atMs` is the moment's time within the clip.
-export function momentTitle(captions: Caption[], atMs: number, maxWords = 7) {
+export function momentTitle(captions: Caption[], atMs: number, maxWords = 7, maxChars = 30) {
   let best: { s: Sentence; score: number } | null = null;
   for (const s of sentences(captions)) {
     const words = s.text.split(/\s+/).length;
@@ -114,10 +114,15 @@ export function momentTitle(captions: Caption[], atMs: number, maxWords = 7) {
     if (!best || score > best.score) best = { s, score };
   }
   if (!best) return null;
+  // At most ~2 lines at title size, as on stream-clip channels.
   const words = best.s.text.split(/\s+/);
-  const cut = words.length > maxWords;
-  const text = words.slice(0, maxWords).join(" ").replace(/[.,;:—-]+$/, "");
-  return (cut ? `${text}...` : text).toUpperCase();
+  const kept: string[] = [];
+  for (const word of words.slice(0, maxWords)) {
+    if (kept.length && [...kept, word].join(" ").length > maxChars) break;
+    kept.push(word);
+  }
+  const text = kept.join(" ").replace(/[.,;:—-]+$/, "");
+  return (kept.length < words.length ? `${text}...` : text).toUpperCase();
 }
 
 type Page = { text: string; startMs: number; endMs: number };
