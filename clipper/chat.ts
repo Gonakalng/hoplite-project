@@ -30,7 +30,9 @@ export function watchTwitchChat(
       log("чат отключился, переподключаюсь через 10 с");
       retry = setTimeout(connect, 10_000);
     };
-    ws.onerror = () => ws.close();
+    // A close event always follows; calling close() here would re-fire error
+    // while the socket is still connecting and recurse forever.
+    ws.onerror = () => {};
   };
 
   signal.addEventListener("abort", () => {

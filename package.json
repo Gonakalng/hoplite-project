@@ -37,7 +37,6 @@
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",
     "clipper": "node --env-file-if-exists=.env clipper/index.ts",
-    "clipper:youtube-login": "node --env-file-if-exists=.env clipper/youtube-login.ts",
     "test": "node --test clipper/*.test.ts",
     "lint": "eslint src scripts clipper && tsc"
   }

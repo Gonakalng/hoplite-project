@@ -13,8 +13,8 @@ if not exist node_modules (
   call npx --yes pnpm@10 install
   if errorlevel 1 goto end
 )
-echo Запускаю нарезку стримов. Список каналов: clipper.config.json
-echo Enter - вырезать клип вручную. Чтобы остановить, закройте это окно.
+echo Запускаю нарезку стримов. Панель управления откроется в браузере: http://127.0.0.1:4545
+echo Чтобы остановить, закройте это окно.
 call npx --yes pnpm@10 clipper
 :end
 pause

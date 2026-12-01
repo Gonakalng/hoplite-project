@@ -1,0 +1,419 @@
+import { mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { watchTwitchChat } from "./chat.ts";
+import { ClipStore } from "./clips.ts";
+import {
+  channelName,
+  type ChannelConfig,
+  type Config,
+  normalizeConfig,
+  root,
+  saveConfig,
+  twitchLogin,
+  validChannelUrl,
+} from "./config.ts";
+import { cutClip, previewFrame } from "./cutter.ts";
+import { HighlightDetector, type Trigger } from "./detector.ts";
+import { meanVolume, Recorder } from "./recorder.ts";
+import { ensureWhisper } from "./subtitles.ts";
+import { ensureTools, type Tools } from "./tools.ts";
+import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
+
+export type LogLine = { time: number; channel: string | null; message: string };
+export type AppEvent = { type: "log"; line: LogLine } | { type: "changed" };
+
+class ChannelRunner {
+  readonly name: string;
+  readonly channel: ChannelConfig;
+  private app: ClipperApp;
+  private controller = new AbortController();
+  private dir: string;
+  readonly detector: HighlightDetector;
+  readonly recorder: Recorder;
+  clipping: { reason: string; stage: string; since: number } | null = null;
+  lastClipAt: number | null = null;
+
+  constructor(app: ClipperApp, channel: ChannelConfig, tools: Tools) {
+    this.app = app;
+    this.channel = channel;
+    this.name = channelName(channel);
+    const config = app.config;
+    // A fresh folder per start, so a removed and re-added channel never
+    // shares one with the old recorder that is still shutting down.
+    this.dir = path.join(app.workDir, "buffer", `${this.name}-${Date.now()}`);
+    mkdirSync(this.dir, { recursive: true });
+    this.detector = new HighlightDetector(config.detector, config.segmentSeconds);
+    this.recorder = new Recorder(channel.url, this.dir, tools, config, this.log, (segment) => {
+      if (!app.config.detector.audio.enabled) return;
+      meanVolume(tools.ffmpeg, segment.file).then((db) => {
+        const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
+        if (trigger) void this.clip(trigger);
+      });
+    });
+
+    const { signal } = this.controller;
+    // Chat is always read on Twitch, so turning chat detection on in the
+    // panel works at once; the detector ignores it while it's off.
+    const login = twitchLogin(channel);
+    if (login) {
+      watchTwitchChat(login, (text, at) => this.detector.addChatMessage(text, at), this.log, signal);
+      const timer = setInterval(() => {
+        if (!this.recorder.live) return;
+        const trigger = this.detector.tickChat(Date.now());
+        if (trigger) void this.clip(trigger);
+      }, 1000);
+      signal.addEventListener("abort", () => clearInterval(timer));
+    }
+    void this.recorder.run(signal);
+  }
+
+  log = (message: string) => this.app.log(this.name, message);
+
+  stop() {
+    this.controller.abort();
+    // Give ffmpeg a moment to close its files before removing them.
+    setTimeout(() => rmSync(this.dir, { recursive: true, force: true }), 3000);
+  }
+
+  manual() {
+    if (!this.recorder.live) {
+      this.log("стрим сейчас не идёт, вырезать нечего");
+      return false;
+    }
+    if (this.clipping) {
+      this.log("уже делаю клип, подождите");
+      return false;
+    }
+    void this.clip(this.detector.manual(Date.now()));
+    return true;
+  }
+
+  private async clip(trigger: Trigger) {
+    if (!this.recorder.live || this.clipping) return;
+    const config = this.app.config;
+    const signal = this.controller.signal;
+    this.clipping = { reason: trigger.reason, stage: "жду конец момента", since: Date.now() };
+    this.app.changed();
+    try {
+      this.log(`момент! ${trigger.reason}`);
+      const from = trigger.at - config.clip.preRollSeconds * 1000;
+      const to = trigger.at + config.clip.postRollSeconds * 1000;
+      // Wait for the stream to deliver the seconds after the moment.
+      const deadline = Date.now() + config.clip.postRollSeconds * 1000 + 30_000;
+      while (Date.now() < deadline && !signal.aborted) {
+        const last = this.recorder.segments.at(-1);
+        if (last && last.wallEnd >= to) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      const last = this.recorder.segments.at(-1);
+      if (!last || signal.aborted) return;
+      const segments = this.recorder.segments.filter(
+        (s) => s.session === last.session && s.wallEnd > from && s.wallStart < to,
+      );
+      if (segments.length === 0) {
+        this.log("нет записи для этого момента, пропускаю");
+        return;
+      }
+      const start = Math.max(from, segments[0].wallStart);
+      const end = Math.min(to, segments.at(-1)!.wallEnd);
+      const stamp = new Date(trigger.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const file = `${this.name}_${stamp}.mp4`;
+      const history = this.recorder.segments.filter((s) => s.session === last.session);
+      const { title, layout, duration } = await cutClip({
+        ffmpeg: this.app.tools!.ffmpeg,
+        segments,
+        history,
+        from: start,
+        to: end,
+        at: trigger.at,
+        out: path.join(this.app.clips.dir, file),
+        config,
+        log: this.log,
+        onStage: (stage) => {
+          if (this.clipping) this.clipping.stage = stage;
+          this.app.changed();
+        },
+      });
+      this.log(`клип готов: ${file} (${Math.round(duration)} с)`);
+      const id = `${this.name}-${trigger.at}`;
+      this.app.clips.add({
+        id,
+        file,
+        channel: this.name,
+        url: this.channel.url,
+        at: new Date(trigger.at).toISOString(),
+        reason: trigger.reason,
+        title,
+        durationSeconds: Math.round(duration),
+        layout: layout.kind,
+      });
+      this.lastClipAt = Date.now();
+      if (config.publish.youtube.enabled) this.app.publish(id, false);
+    } catch (error) {
+      this.log(`не удалось вырезать клип: ${(error as Error).message}`);
+    } finally {
+      this.clipping = null;
+      this.app.changed();
+    }
+  }
+
+  // Last 30 s of the stream, as a sample for previewing settings.
+  async preview(out: string) {
+    const last = this.recorder.segments.at(-1);
+    if (!this.recorder.live || !last) throw new Error("стрим сейчас не идёт");
+    const session = this.recorder.segments.filter((s) => s.session === last.session);
+    const segments = session.filter((s) => s.wallEnd > last.wallEnd - 30_000);
+    await previewFrame({
+      ffmpeg: this.app.tools!.ffmpeg,
+      segments,
+      history: session,
+      from: segments[0].wallStart,
+      to: last.wallEnd,
+      config: this.app.config,
+      log: this.log,
+      out,
+    });
+  }
+
+  status() {
+    const { stats } = this.detector;
+    const recorded = this.recorder.segments.length
+      ? (this.recorder.segments.at(-1)!.wallEnd - this.recorder.segments[0].wallStart) / 1000
+      : 0;
+    return {
+      name: this.name,
+      url: this.channel.url,
+      platform: new URL(this.channel.url).hostname.replace(/^www\./, ""),
+      state: this.recorder.live ? "live" : this.recorder.offline ? "offline" : "connecting",
+      recordedSeconds: Math.round(recorded),
+      chat: twitchLogin(this.channel) ? { now: stats.chat, usual: Math.round(stats.chatUsual * 10) / 10 } : null,
+      loudness: Number.isFinite(stats.loudness)
+        ? { now: Math.round(stats.loudness * 10) / 10, usual: Number.isFinite(stats.loudnessUsual) ? Math.round(stats.loudnessUsual * 10) / 10 : null }
+        : null,
+      clipping: this.clipping,
+      lastClipAt: this.lastClipAt,
+    };
+  }
+}
+
+// Everything the clipper does, behind one object the panel talks to.
+export class ClipperApp {
+  config: Config;
+  tools: Tools | null = null;
+  setup: { ready: boolean; message: string; error: string | null } = {
+    ready: false,
+    message: "Готовлюсь к запуску...",
+    error: null,
+  };
+  logs: LogLine[] = [];
+  clips: ClipStore;
+  channels = new Map<string, ChannelRunner>();
+  private listeners = new Set<(event: AppEvent) => void>();
+  private uploads: number[] = [];
+  private uploadQueue = Promise.resolve();
+
+  constructor(config: Config) {
+    this.config = config;
+    // Segments left from the last run are useless and can be large.
+    rmSync(path.join(this.workDir, "buffer"), { recursive: true, force: true });
+    const clipsDir = path.join(this.workDir, "clips");
+    mkdirSync(clipsDir, { recursive: true });
+    this.clips = new ClipStore(clipsDir);
+  }
+
+  get workDir() {
+    return path.resolve(root, this.config.workDir);
+  }
+
+  subscribe(listener: (event: AppEvent) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  changed() {
+    for (const l of this.listeners) l({ type: "changed" });
+  }
+
+  log(channel: string | null, message: string) {
+    const line = { time: Date.now(), channel, message };
+    this.logs.push(line);
+    if (this.logs.length > 500) this.logs.shift();
+    const time = new Date(line.time).toLocaleTimeString("ru-RU");
+    console.log(`${time}${channel ? ` [${channel}]` : ""} ${message}`);
+    for (const l of this.listeners) l({ type: "log", line });
+  }
+
+  private setStage(message: string) {
+    this.setup.message = message;
+    this.log(null, message);
+    this.changed();
+  }
+
+  // Downloads what's missing (first run takes a few minutes), then starts
+  // watching. The panel is already up meanwhile and shows the progress.
+  async start() {
+    try {
+      this.setStage("Проверяю ffmpeg и yt-dlp (в первый раз скачиваются)...");
+      this.tools = await ensureTools();
+      if (this.config.subtitles.enabled || this.config.clip.title) {
+        this.setStage("Проверяю распознавание речи (в первый раз скачивается модель)...");
+        await ensureWhisper(this.config.subtitles.model);
+      }
+      this.setup.ready = true;
+      this.setStage("Готово, слежу за каналами");
+      for (const channel of this.config.channels) this.startChannel(channel);
+    } catch (error) {
+      this.setup.error = (error as Error).message;
+      this.log(null, `Не удалось запуститься: ${this.setup.error}`);
+      this.changed();
+    }
+  }
+
+  private startChannel(channel: ChannelConfig) {
+    if (!this.tools) return;
+    const runner = new ChannelRunner(this, channel, this.tools);
+    this.channels.set(runner.name, runner);
+    this.changed();
+  }
+
+  addChannel(url: string) {
+    url = url.trim();
+    if (!/^https?:\/\//.test(url)) url = `https://${url}`;
+    if (!validChannelUrl(url)) throw new Error("Это не похоже на ссылку на канал");
+    const channel: ChannelConfig = { url };
+    const name = channelName(channel);
+    if (this.config.channels.some((c) => channelName(c) === name)) {
+      throw new Error(`Канал ${name} уже добавлен`);
+    }
+    this.config.channels.push(channel);
+    saveConfig(this.config);
+    this.log(null, `Добавлен канал ${name}`);
+    this.startChannel(channel);
+    this.changed();
+    return name;
+  }
+
+  removeChannel(name: string) {
+    this.channels.get(name)?.stop();
+    this.channels.delete(name);
+    this.config.channels = this.config.channels.filter((c) => channelName(c) !== name);
+    saveConfig(this.config);
+    this.log(null, `Канал ${name} удалён`);
+    this.changed();
+  }
+
+  clipNow(name: string) {
+    const runner = this.channels.get(name);
+    if (!runner) throw new Error("Нет такого канала");
+    return runner.manual();
+  }
+
+  async preview(name: string, out: string) {
+    const runner = this.channels.get(name);
+    if (!runner) throw new Error("Нет такого канала");
+    await runner.preview(out);
+  }
+
+  // Settings from the panel. Channels, folder and port aren't edited here.
+  updateSettings(input: Record<string, unknown>) {
+    const previousModel = this.config.subtitles.model;
+    const next = normalizeConfig({
+      ...input,
+      channels: this.config.channels,
+      workDir: this.config.workDir,
+      panelPort: this.config.panelPort,
+    });
+    // Mutated in place: recorders and clips read this same object.
+    Object.assign(this.config, next);
+    for (const runner of this.channels.values()) runner.detector.setOptions(this.config.detector);
+    saveConfig(this.config);
+    this.log(null, "Настройки сохранены");
+    if (this.setup.ready && next.subtitles.model !== previousModel) {
+      this.log(null, `Скачиваю модель распознавания ${next.subtitles.model}...`);
+      ensureWhisper(next.subtitles.model).then(
+        () => this.log(null, `Модель ${next.subtitles.model} готова`),
+        (error) => this.log(null, `Не удалось скачать модель: ${(error as Error).message}`),
+      );
+    }
+    this.changed();
+  }
+
+  // Uploads go one at a time; automatic ones also respect the hourly limit
+  // so a hype moment on several channels doesn't flood the YouTube channel.
+  publish(id: string, manual: boolean) {
+    this.uploadQueue = this.uploadQueue.then(async () => {
+      const clip = this.clips.get(id);
+      if (!clip || clip.youtubeId) return;
+      const opts = this.config.publish.youtube;
+      const log = (m: string) => this.log(clip.channel, m);
+      if (!youtubeCredentials()) {
+        if (manual) this.clips.update(id, { publishError: "YouTube не подключён" });
+        else log("публикация включена, но YouTube не подключён");
+        this.changed();
+        return;
+      }
+      const hourAgo = Date.now() - 3_600_000;
+      while (this.uploads.length && this.uploads[0] < hourAgo) this.uploads.shift();
+      if (!manual && this.uploads.length >= opts.maxPerHour) {
+        log(`лимит ${opts.maxPerHour} видео в час, этот клип не публикую`);
+        return;
+      }
+      const fill = (s: string) =>
+        s
+          .replaceAll("{title}", clip.title ?? `${clip.channel}: момент со стрима`)
+          .replaceAll("{channel}", clip.channel)
+          .replaceAll("{url}", clip.url);
+      try {
+        this.clips.update(id, { publishError: undefined });
+        const youtubeId = await uploadToYoutube(path.join(this.clips.dir, clip.file), {
+          title: fill(opts.title),
+          description: fill(opts.description),
+          tags: opts.tags,
+          privacy: opts.privacy,
+        });
+        this.uploads.push(Date.now());
+        this.clips.update(id, { youtubeId });
+        log(`опубликовано: https://youtube.com/shorts/${youtubeId} (${opts.privacy})`);
+      } catch (error) {
+        this.clips.update(id, { publishError: (error as Error).message });
+        log(`ошибка публикации: ${(error as Error).message}`);
+      }
+      this.changed();
+    });
+  }
+
+  deleteClip(id: string) {
+    if (this.clips.remove(id)) this.changed();
+  }
+
+  stop() {
+    for (const runner of this.channels.values()) runner.stop();
+  }
+
+  state() {
+    return {
+      setup: this.setup,
+      channels: this.config.channels.map((c) => {
+        const name = channelName(c);
+        return (
+          this.channels.get(name)?.status() ?? {
+            name,
+            url: c.url,
+            platform: new URL(c.url).hostname.replace(/^www\./, ""),
+            state: "starting",
+            recordedSeconds: 0,
+            chat: null,
+            loudness: null,
+            clipping: null,
+            lastClipAt: null,
+          }
+        );
+      }),
+      clips: this.clips.clips,
+      youtube: {
+        connected: youtubeCredentials() !== null,
+        hasClient: Boolean(process.env.YOUTUBE_CLIENT_ID && process.env.YOUTUBE_CLIENT_SECRET),
+      },
+    };
+  }
+}

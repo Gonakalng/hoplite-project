@@ -28,6 +28,8 @@ const sleep = (ms: number, signal: AbortSignal) =>
 export class Recorder {
   segments: Segment[] = [];
   live = false;
+  // True while the channel is offline and we wait for it to go live.
+  offline = false;
 
   private url: string;
   private dir: string;
@@ -73,6 +75,9 @@ export class Recorder {
     let waitingLogged = false;
     while (!signal.aborted) {
       const url = await this.streamUrl();
+      // The channel may have been removed while yt-dlp was looking it up.
+      if (signal.aborted) break;
+      this.offline = !url;
       if (!url) {
         if (!waitingLogged) this.log("стрим не идёт, жду (проверяю раз в минуту)");
         waitingLogged = true;

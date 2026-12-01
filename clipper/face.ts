@@ -103,9 +103,9 @@ export async function facesInClip(opts: {
     opts.ffmpeg,
     [
       "-hide_banner",
-      "-i", opts.input,
       "-ss", opts.offset.toFixed(2),
       "-t", opts.duration.toFixed(2),
+      "-i", opts.input,
       "-vf", `fps=${(count / opts.duration).toFixed(4)},scale=${FW}:-2`,
       "-frames:v", String(count),
       "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",

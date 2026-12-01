@@ -1,5 +1,59 @@
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import type { Privacy } from "./config.ts";
+import path from "node:path";
+import { type Privacy, root } from "./config.ts";
+
+const envFile = path.join(root, ".env");
+
+// Keys live in .env, next to the ElevenLabs key, never in the config file.
+export function setEnv(key: string, value: string | null) {
+  const text = existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+  const re = new RegExp(`^${key}=.*(\\r?\\n)?`, "m");
+  if (value === null) {
+    writeFileSync(envFile, text.replace(re, ""));
+    delete process.env[key];
+    return;
+  }
+  const line = `${key}=${value}`;
+  if (re.test(text)) writeFileSync(envFile, text.replace(new RegExp(`^${key}=.*$`, "m"), line));
+  else appendFileSync(envFile, `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`);
+  process.env[key] = value;
+}
+
+// Google's consent page for a Desktop-app OAuth client; Google sends the
+// browser back to `redirectUri` (the panel) with a one-time code.
+export function youtubeAuthUrl(clientId: string, redirectUri: string, state: string) {
+  return (
+    "https://accounts.google.com/o/oauth2/v2/auth?" +
+    new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "https://www.googleapis.com/auth/youtube.upload",
+      access_type: "offline",
+      prompt: "consent",
+      state,
+    })
+  );
+}
+
+export async function finishYoutubeLogin(code: string, redirectUri: string) {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      code,
+      client_id: process.env.YOUTUBE_CLIENT_ID ?? "",
+      client_secret: process.env.YOUTUBE_CLIENT_SECRET ?? "",
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+  });
+  const json = (await res.json()) as { refresh_token?: string; error_description?: string };
+  if (!json.refresh_token) {
+    throw new Error(`Google не выдал ключ: ${json.error_description ?? res.status}`);
+  }
+  setEnv("YOUTUBE_REFRESH_TOKEN", json.refresh_token);
+}
 
 export function youtubeCredentials() {
   const clientId = process.env.YOUTUBE_CLIENT_ID;
@@ -33,7 +87,7 @@ export async function uploadToYoutube(
   meta: { title: string; description: string; tags: string[]; privacy: Privacy },
 ) {
   const creds = youtubeCredentials();
-  if (!creds) throw new Error("Нет ключей YouTube в .env, запустите pnpm clipper:youtube-login");
+  if (!creds) throw new Error("YouTube не подключён: подключите его в панели, в настройках публикации");
   const token = await accessToken(creds);
   const video = await readFile(file);
   const start = await fetch(

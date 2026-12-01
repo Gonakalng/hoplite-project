@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Нарезчик стримов</title>
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand"><img src="icon.svg" alt="" /> Нарезчик стримов</div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="channels" aria-selected="true">Каналы</button>
+        <button role="tab" data-tab="clips">Клипы <span class="count" id="clips-count"></span></button>
+        <button role="tab" data-tab="settings">Настройки</button>
+        <button role="tab" data-tab="log">Журнал</button>
+      </nav>
+      <div class="status" id="status"><span class="dot"></span><span id="status-text">Подключаюсь...</span></div>
+    </header>
+
+    <main>
+      <section id="tab-channels" class="tab">
+        <form id="add-channel" class="add">
+          <input name="url" placeholder="Ссылка на канал: twitch.tv/имя, youtube.com/@имя/live, kick.com/имя" autocomplete="off" required />
+          <button class="primary">Добавить канал</button>
+        </form>
+        <div id="channels" class="channels"></div>
+        <p id="no-channels" class="empty" hidden>Каналов пока нет. Вставьте ссылку на стримера выше — программа будет следить за ним и сама вырезать яркие моменты.</p>
+      </section>
+
+      <section id="tab-clips" class="tab" hidden>
+        <div id="clips" class="clips"></div>
+        <p id="no-clips" class="empty" hidden>Клипов пока нет. Они появятся здесь, когда программа поймает момент или вы нажмёте «Клип сейчас».</p>
+      </section>
+
+      <section id="tab-settings" class="tab" hidden>
+        <form id="settings" class="settings">
+          <fieldset>
+            <legend>Монтаж</legend>
+            <label class="row">
+              <span>Раскладка</span>
+              <select data-path="clip.layout">
+                <option value="auto">Вебка сверху, игра снизу</option>
+                <option value="blur">Весь кадр на размытом фоне</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Приближение вебки <output data-for="clip.webcamZoom"></output><small>1 — вебка целиком; больше — лицо крупнее, оно всегда в центре</small></span>
+              <input type="range" min="1" max="3" step="0.1" data-path="clip.webcamZoom" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Секунд до момента</span>
+              <input type="number" min="3" max="120" data-path="clip.preRollSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Секунд после момента</span>
+              <input type="number" min="0" max="60" data-path="clip.postRollSeconds" data-type="number" />
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.title" />
+              <span>Название момента посередине <small>жёлтым, из фразы стримера перед моментом</small></span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Субтитры</legend>
+            <label class="row check">
+              <input type="checkbox" data-path="subtitles.enabled" />
+              <span>Показывать субтитры</span>
+            </label>
+            <label class="row">
+              <span>Распознавание речи<small>крупнее — точнее, но медленнее</small></span>
+              <select data-path="subtitles.model">
+                <option value="base">Быстрое (base)</option>
+                <option value="small">Обычное (small)</option>
+                <option value="medium">Точное, медленнее (medium)</option>
+                <option value="large-v3">Самое точное, очень медленное (large-v3)</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Язык стримов</span>
+              <select data-path="subtitles.language">
+                <option value="ru">Русский</option>
+                <option value="uk">Украинский</option>
+                <option value="en">Английский</option>
+                <option value="auto">Определять сам</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Размер субтитров <output data-for="subtitles.fontSize"></output><small>название момента в 1,3 раза крупнее</small></span>
+              <input type="range" min="30" max="160" step="2" data-path="subtitles.fontSize" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Шрифт<small>файл шрифта кладётся в папку clipper/fonts</small></span>
+              <input type="text" data-path="subtitles.font" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Поиск моментов</legend>
+            <label class="row">
+              <span>Пауза между клипами, секунд<small>чтобы не резать один момент несколько раз</small></span>
+              <input type="number" min="10" max="3600" data-path="detector.cooldownSeconds" data-type="number" />
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="detector.chat.enabled" />
+              <span>По всплеску чата <small>только Twitch</small></span>
+            </label>
+            <label class="row">
+              <span>Минимум сообщений за окно</span>
+              <input type="number" min="1" max="1000" data-path="detector.chat.minMessages" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Во сколько раз больше обычного</span>
+              <input type="number" min="1.2" max="20" step="0.1" data-path="detector.chat.multiplier" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Окно, секунд</span>
+              <input type="number" min="3" max="60" data-path="detector.chat.windowSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Слова-реакции<small>такие сообщения считаются вдвойне; через запятую</small></span>
+              <textarea rows="2" data-path="detector.chat.keywords" data-type="list"></textarea>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="detector.audio.enabled" />
+              <span>По резкой громкости <small>крик, смех, взрыв — любая площадка</small></span>
+            </label>
+            <label class="row">
+              <span>Насколько громче обычного, дБ <output data-for="detector.audio.thresholdDb"></output><small>меньше — чаще клипы</small></span>
+              <input type="range" min="3" max="30" step="1" data-path="detector.audio.thresholdDb" data-type="number" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Запись</legend>
+            <label class="row">
+              <span>Качество<small>применится при следующем подключении к стриму</small></span>
+              <select data-path="quality">
+                <option value="best[height<=1080]/best">1080p</option>
+                <option value="best[height<=720]/best">720p — для слабого компьютера</option>
+                <option value="best[height<=480]/best">480p</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Сколько минут стрима держать в памяти</span>
+              <input type="number" min="2" max="60" data-path="bufferMinutes" data-type="number" />
+            </label>
+          </fieldset>
+
+          <fieldset id="youtube">
+            <legend>Публикация в YouTube Shorts</legend>
+            <div class="yt-connected" hidden>
+              <p class="ok">YouTube подключён.</p>
+              <button type="button" id="yt-disconnect" class="ghost">Отключить</button>
+            </div>
+            <div class="yt-connect" hidden>
+              <p class="hint">
+                Один раз: в <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud Console</a> создайте проект, включите
+                <b>YouTube Data API v3</b>, затем в <b>Credentials</b> создайте <b>OAuth client ID</b> типа <b>Desktop app</b> и вставьте его сюда.
+              </p>
+              <label class="row"><span>Client ID</span><input type="text" id="yt-client-id" autocomplete="off" /></label>
+              <label class="row"><span>Client Secret</span><input type="password" id="yt-client-secret" autocomplete="off" /></label>
+              <button type="button" id="yt-connect" class="primary">Подключить YouTube</button>
+            </div>
+            <label class="row check">
+              <input type="checkbox" data-path="publish.youtube.enabled" />
+              <span>Публиковать клипы автоматически</span>
+            </label>
+            <label class="row">
+              <span>Доступ к видео</span>
+              <select data-path="publish.youtube.privacy">
+                <option value="private">Приватные — сначала посмотреть самому</option>
+                <option value="unlisted">По ссылке</option>
+                <option value="public">Открытые</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Не больше видео в час</span>
+              <input type="number" min="1" max="50" data-path="publish.youtube.maxPerHour" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Заголовок<small>{title} — название момента, {channel} — стример</small></span>
+              <input type="text" data-path="publish.youtube.title" />
+            </label>
+            <label class="row">
+              <span>Описание<small>{url} — ссылка на стрим</small></span>
+              <textarea rows="3" data-path="publish.youtube.description"></textarea>
+            </label>
+            <label class="row">
+              <span>Теги<small>через запятую</small></span>
+              <input type="text" data-path="publish.youtube.tags" data-type="list" />
+            </label>
+          </fieldset>
+
+          <div class="save-bar">
+            <span id="dirty" hidden>Есть несохранённые изменения</span>
+            <button type="button" id="reset" class="ghost">Отменить</button>
+            <button class="primary">Сохранить</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="tab-log" class="tab" hidden>
+        <ol id="log" class="log"></ol>
+      </section>
+    </main>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <script src="panel.js" type="module"></script>
+  </body>
+</html>

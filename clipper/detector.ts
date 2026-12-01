@@ -26,6 +26,15 @@ export class HighlightDetector {
     this.keywords = opts.chat.keywords.map((k) => k.toLowerCase());
   }
 
+  // New settings from the panel; what was learned about the stream stays.
+  setOptions(opts: Config["detector"]) {
+    this.opts = opts;
+    this.keywords = opts.chat.keywords.map((k) => k.toLowerCase());
+  }
+
+  // Last measured values, for the panel.
+  stats = { chat: 0, chatUsual: 0, loudness: NaN, loudnessUsual: NaN };
+
   addChatMessage(text: string, at: number) {
     const lower = text.toLowerCase();
     // A message with a reaction keyword counts double.
@@ -48,6 +57,8 @@ export class HighlightDetector {
     const baseline = this.chatHistory.length
       ? this.chatHistory.reduce((a, b) => a + b, 0) / this.chatHistory.length
       : 0;
+    this.stats.chat = window;
+    this.stats.chatUsual = baseline;
     this.chatHistory.push(window);
     if (this.chatHistory.length > chat.baselineSeconds) this.chatHistory.shift();
 
@@ -67,6 +78,8 @@ export class HighlightDetector {
     // Median, so a few silent or very loud segments don't skew "normal".
     const baseline = median(this.loudness);
     const ready = this.loudness.length >= needed;
+    this.stats.loudness = meanDb;
+    this.stats.loudnessUsual = this.loudness.length ? baseline : NaN;
     this.loudness.push(meanDb);
     if (this.loudness.length > needed) this.loudness.shift();
 
