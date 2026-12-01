@@ -65,7 +65,7 @@ export class Recorder {
       return null;
     }
     // Separate video and audio URLs (YouTube) come back on two lines.
-    return stdout.trim().split("\n")[0] || null;
+    return stdout.toString().trim().split("\n")[0] || null;
   }
 
   async run(signal: AbortSignal) {

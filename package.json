@@ -12,8 +12,10 @@
     "@remotion/captions": "4.0.547",
     "@remotion/cli": "4.0.547",
     "@remotion/google-fonts": "4.0.547",
+    "@remotion/install-whisper-cpp": "4.0.547",
     "@remotion/media": "4.0.547",
     "mediabunny": "1.66.0",
+    "onnxruntime-node": "^1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.547"

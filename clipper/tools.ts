@@ -112,16 +112,24 @@ export function run(
   args: string[],
   opts: { cwd?: string; allowFailure?: boolean } = {},
 ) {
-  return new Promise<{ code: number; stdout: string; stderr: string }>(
+  return new Promise<{ code: number; stdout: Buffer; stderr: string }>(
     (resolve, reject) => {
       const child = spawn(cmd, args, { cwd: opts.cwd, windowsHide: true });
-      let stdout = "";
+      const chunks: Buffer[] = [];
+      // The head has ffmpeg's input description, the tail has the errors.
+      let head = "";
       let stderr = "";
-      child.stdout.on("data", (d) => (stdout += d));
-      child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-8000)));
+      child.stdout.on("data", (d: Buffer) => chunks.push(d));
+      child.stderr.on("data", (d) => {
+        if (head.length < 8000) head += d;
+        stderr = (stderr + d).slice(-8000);
+      });
       child.on("error", reject);
       child.on("exit", (code) => {
-        if (code === 0 || opts.allowFailure) resolve({ code: code ?? -1, stdout, stderr });
+        const stdout = Buffer.concat(chunks);
+        if (code === 0 || opts.allowFailure) {
+          resolve({ code: code ?? -1, stdout, stderr: head.length < 8000 ? stderr : `${head}\n...\n${stderr}` });
+        }
         else reject(new Error(`${path.basename(cmd)} завершился с кодом ${code}: ${stderr.trim().split("\n").slice(-3).join(" | ")}`));
       });
     },

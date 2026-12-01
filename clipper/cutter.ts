@@ -1,14 +1,20 @@
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import type { Config } from "./config.ts";
+import { facesInClip, findWebcamFaces, findWebcamRect } from "./face.ts";
+import { captionY, chooseLayout, type Layout, layoutFilter, OUT_H } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
+import { captionsToAss, fontsDir, transcribeClip, writeAss } from "./subtitles.ts";
 import { run } from "./tools.ts";
 
-// Blurred, zoomed copy of the stream fills the 9:16 frame behind the
-// full-width original, the usual Shorts/TikTok layout for 16:9 footage.
-const VERTICAL =
-  "[0:v]split=2[a][b];" +
-  "[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:2[bg];" +
-  "[b]scale=1080:-2[fg];" +
-  "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]";
+// Transcription is CPU-heavy; with several channels clipping at once, running
+// them in parallel only makes every clip slower.
+let whisperQueue: Promise<unknown> = Promise.resolve();
+const queued = <T>(task: () => Promise<T>) => {
+  const result = whisperQueue.then(task);
+  whisperQueue = result.catch(() => undefined);
+  return result;
+};
 
 export async function cutClip(opts: {
   ffmpeg: string;
@@ -16,30 +22,88 @@ export async function cutClip(opts: {
   from: number;
   to: number;
   out: string;
-  vertical: boolean;
+  config: Config;
+  log: (msg: string) => void;
 }) {
-  const { segments } = opts;
+  const { segments, config, log } = opts;
+  // ffmpeg runs inside the buffer folder and gets relative names: the concat:
+  // protocol and the ass filter both break on Windows drive letters.
+  const cwd = path.dirname(segments[0].file);
   const offset = Math.max(0, (opts.from - segments[0].wallStart) / 1000);
   const duration = (opts.to - opts.from) / 1000;
-  // Relative names keep the concat: list free of Windows drive letters.
   const input = "concat:" + segments.map((s) => path.basename(s.file)).join("|");
-  const video = opts.vertical
-    ? ["-filter_complex", VERTICAL, "-map", "[v]"]
-    : ["-map", "0:v:0"];
-  await run(
-    opts.ffmpeg,
-    [
-      "-hide_banner", "-loglevel", "error", "-y",
-      "-i", input,
-      "-ss", offset.toFixed(2),
-      "-t", duration.toFixed(2),
-      ...video,
-      "-map", "0:a:0?",
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "160k",
-      "-movflags", "+faststart",
-      opts.out,
-    ],
-    { cwd: path.dirname(segments[0].file) },
+  const base = path.basename(opts.out, ".mp4");
+
+  let layout: Layout = { kind: "blur" };
+  if (config.clip.layout === "auto") {
+    try {
+      const { frames, aspect, pictures } = await facesInClip({ ffmpeg: opts.ffmpeg, cwd, input, offset, duration });
+      const faces = findWebcamFaces(frames);
+      layout = chooseLayout(faces, aspect, findWebcamRect(pictures, faces));
+    } catch (error) {
+      log(`не удалось найти вебкамеру: ${(error as Error).message}`);
+    }
+  }
+  log(
+    layout.kind === "split"
+      ? "вебка найдена: сверху камера, снизу игра"
+      : layout.kind === "face"
+        ? "камера на весь экран: кадрирую по лицу"
+        : "вебка не найдена: весь кадр на размытом фоне",
   );
+
+  let subtitles: string | null = null;
+  if (config.subtitles.enabled) {
+    const wav = `${base}.wav`;
+    try {
+      await run(opts.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-ss", offset.toFixed(2), "-t", duration.toFixed(2), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { cwd });
+      const started = Date.now();
+      const captions = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles));
+      log(`субтитры: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
+      if (captions.length > 0) {
+        mkdirSync(path.join(cwd, "fonts"), { recursive: true });
+        for (const font of readdirSync(fontsDir)) {
+          if (/\.(ttf|otf)$/i.test(font)) copyFileSync(path.join(fontsDir, font), path.join(cwd, "fonts", font));
+        }
+        await writeAss(
+          path.join(cwd, `${base}.ass`),
+          captionsToAss(captions, {
+            y: captionY(layout),
+            font: config.subtitles.font,
+            fontSize: config.subtitles.fontSize,
+            height: OUT_H,
+          }),
+        );
+        subtitles = `ass=${base}.ass:fontsdir=fonts`;
+      }
+    } catch (error) {
+      log(`субтитры не получились: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
+    } finally {
+      rmSync(path.join(cwd, wav), { force: true });
+    }
+  }
+
+  try {
+    await run(
+      opts.ffmpeg,
+      [
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-i", input,
+        "-ss", offset.toFixed(2),
+        "-t", duration.toFixed(2),
+        "-filter_complex", layoutFilter(layout, subtitles),
+        "-map", "[v]",
+        "-map", "0:a:0?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-r", "30",
+        "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart",
+        opts.out,
+      ],
+      { cwd },
+    );
+  } finally {
+    rmSync(path.join(cwd, `${base}.ass`), { force: true });
+  }
+  return layout;
 }

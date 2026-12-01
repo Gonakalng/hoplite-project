@@ -16,6 +16,7 @@ import {
 import { cutClip } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
 import { meanVolume, Recorder } from "./recorder.ts";
+import { ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
 import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
 
@@ -24,6 +25,7 @@ const logger = (name: string) => (msg: string) => console.log(`${time()} [${name
 
 const config = loadConfig();
 const tools = await ensureTools();
+if (config.subtitles.enabled) await ensureWhisper(config.subtitles.model);
 const controller = new AbortController();
 const { signal } = controller;
 
@@ -113,7 +115,7 @@ function startChannel(channel: ChannelConfig, config: Config, tools: Tools) {
       const end = Math.min(to, segments.at(-1)!.wallEnd);
       const stamp = new Date(trigger.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const file = path.join(clipsDir, `${name}_${stamp}.mp4`);
-      await cutClip({ ffmpeg: tools.ffmpeg, segments, from: start, to: end, out: file, vertical: config.clip.vertical });
+      await cutClip({ ffmpeg: tools.ffmpeg, segments, from: start, to: end, out: file, config, log });
       log(`клип готов: ${path.relative(root, file)} (${Math.round((end - start) / 1000)} с)`);
       appendFileSync(clipLog, JSON.stringify({ file, channel: channel.url, at: new Date(trigger.at).toISOString(), reason: trigger.reason }) + "\n");
       publisher({ file, channel, name }, log);

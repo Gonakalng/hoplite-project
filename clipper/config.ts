@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { Language, WhisperModel } from "@remotion/install-whisper-cpp";
 
 export const root = path.join(import.meta.dirname, "..");
 
@@ -21,7 +22,17 @@ export type Config = {
   clip: {
     preRollSeconds: number;
     postRollSeconds: number;
-    vertical: boolean;
+    // "auto": webcam on top and game below when a webcam is found;
+    // "blur": always the whole frame over a blurred background.
+    layout: "auto" | "blur";
+  };
+  subtitles: {
+    enabled: boolean;
+    // Bigger models hear better but transcribe slower: base, small, medium, large-v3.
+    model: WhisperModel;
+    language: Language;
+    font: string;
+    fontSize: number;
   };
   detector: {
     cooldownSeconds: number;
@@ -58,7 +69,8 @@ export const defaults: Config = {
   quality: "best[height<=1080]/best",
   segmentSeconds: 2,
   bufferMinutes: 10,
-  clip: { preRollSeconds: 25, postRollSeconds: 10, vertical: true },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, layout: "auto" },
+  subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 110 },
   detector: {
     cooldownSeconds: 90,
     chat: {

@@ -5,7 +5,14 @@
   "clip": {
     "preRollSeconds": 25,
     "postRollSeconds": 10,
-    "vertical": true
+    "layout": "auto"
+  },
+  "subtitles": {
+    "enabled": true,
+    "model": "small",
+    "language": "ru",
+    "font": "Russo One",
+    "fontSize": 110
   },
   "detector": {
     "cooldownSeconds": 90,
