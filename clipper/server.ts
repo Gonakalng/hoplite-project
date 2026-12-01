@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import type { ClipperApp } from "./app.ts";
-import { LANGUAGES, WHISPER_MODELS } from "./config.ts";
+import { CHANNEL_SETTINGS, imagesDir, LANGUAGES, WHISPER_MODELS } from "./config.ts";
+import { finishTiktokLogin, tiktokAuthStart } from "./tiktok.ts";
 import { finishYoutubeLogin, setEnv, youtubeAuthUrl } from "./youtube.ts";
 
 const panelDir = path.join(import.meta.dirname, "panel");
@@ -27,7 +28,7 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-async function readJson(req: IncomingMessage) {
+async function readJson(req: IncomingMessage, limit = 1_000_000) {
   // A JSON content type can't be sent by a plain HTML form on another site.
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new HttpError(415, "Нужен JSON");
@@ -35,7 +36,7 @@ async function readJson(req: IncomingMessage) {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 1_000_000) throw new HttpError(413, "Слишком большой запрос");
+    if (raw.length > limit) throw new HttpError(413, "Слишком большой запрос");
   }
   try {
     return JSON.parse(raw || "{}") as Record<string, unknown>;
@@ -69,11 +70,21 @@ function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type:
   createReadStream(file).pipe(res);
 }
 
+// Pictures for the "image instead of webcam" layout, recognised by their
+// first bytes rather than by what the browser says they are.
+const IMAGE_KINDS = [
+  { ext: ".png", type: "image/png", magic: (b: Buffer) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  { ext: ".jpg", type: "image/jpeg", magic: (b: Buffer) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { ext: ".webp", type: "image/webp", magic: (b: Buffer) => b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP" },
+];
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
 export function startPanel(app: ClipperApp) {
   const port = app.config.panelPort;
   const origins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
   const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;
-  const oauthStates = new Set<string>();
+  // Logins in progress: which service, and the PKCE secret TikTok needs back.
+  const oauthStates = new Map<string, { provider: "youtube" | "tiktok"; verifier: string }>();
   const previewsDir = path.join(app.workDir, "previews");
   mkdirSync(previewsDir, { recursive: true });
   const previewing = new Map<string, Promise<void>>();
@@ -81,7 +92,7 @@ export function startPanel(app: ClipperApp) {
   const fullState = () => ({
     ...app.state(),
     config: app.config,
-    options: { models: WHISPER_MODELS, languages: LANGUAGES },
+    options: { models: WHISPER_MODELS, languages: LANGUAGES, channelSettings: CHANNEL_SETTINGS },
   });
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -94,7 +105,10 @@ export function startPanel(app: ClipperApp) {
     }
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-    const route = `${req.method} /${parts.map((p, i) => (i === 2 && parts[0] === "api" ? ":" : p)).join("/")}`;
+    // /api/channels/<name>/..., /api/clips/<id>/... and /api/images/<file>
+    // match their routes with ":" in place of the name.
+    const named = parts[0] === "api" && ["channels", "clips", "images"].includes(parts[1]);
+    const route = `${req.method} /${parts.map((p, i) => (i === 2 && named ? ":" : p)).join("/")}`;
 
     if (req.method === "GET" && (url.pathname === "/" || /^\/[\w-]+\.(js|css|svg)$/.test(url.pathname))) {
       const file = path.join(panelDir, url.pathname === "/" ? "index.html" : url.pathname.slice(1));
@@ -114,20 +128,24 @@ export function startPanel(app: ClipperApp) {
     if (req.method === "GET" && url.pathname === "/oauth/callback") {
       const state = url.searchParams.get("state") ?? "";
       const code = url.searchParams.get("code");
-      let message = "YouTube подключён. Это окно можно закрыть и вернуться в панель.";
-      if (!oauthStates.delete(state)) message = "Ссылка устарела, нажмите «Подключить» в панели ещё раз.";
-      else if (!code) message = `Вход не удался: ${url.searchParams.get("error") ?? "нет кода"}`;
+      const login = oauthStates.get(state);
+      oauthStates.delete(state);
+      const label = login?.provider === "tiktok" ? "TikTok" : "YouTube";
+      let message = `${label} подключён. Это окно можно закрыть и вернуться в панель.`;
+      if (!login) message = "Ссылка устарела, нажмите «Подключить» в панели ещё раз.";
+      else if (!code) message = `Вход не удался: ${url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? "нет кода"}`;
       else {
         try {
-          await finishYoutubeLogin(code, redirectUri);
-          app.log(null, "YouTube подключён");
+          if (login.provider === "tiktok") await finishTiktokLogin(code, redirectUri, login.verifier);
+          else await finishYoutubeLogin(code, redirectUri);
+          app.log(null, `${label} подключён`);
           app.changed();
         } catch (error) {
           message = (error as Error).message;
         }
       }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><meta charset="utf-8"><title>YouTube</title><body style="font:18px system-ui;background:#0f1115;color:#eee;display:grid;place-items:center;height:100vh"><p>${message.replace(/</g, "&lt;")}</p></body>`);
+      res.end(`<!doctype html><meta charset="utf-8"><title>${label}</title><body style="font:18px system-ui;background:#0f1115;color:#eee;display:grid;place-items:center;height:100vh"><p>${message.replace(/</g, "&lt;")}</p></body>`);
       return;
     }
 
@@ -183,6 +201,39 @@ export function startPanel(app: ClipperApp) {
         send(res, 200, { started: app.clipNow(parts[2]) });
         return;
 
+      case "PUT /api/channels/:/settings":
+        try {
+          app.updateChannelSettings(parts[2], await readJson(req));
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          throw new HttpError(400, (error as Error).message);
+        }
+        send(res, 200, { ok: true });
+        return;
+
+      case "POST /api/images": {
+        const body = await readJson(req, Math.ceil(MAX_IMAGE_BYTES * 1.4));
+        const data = Buffer.from(String(body.data ?? "").replace(/^data:[^,]*,/, ""), "base64");
+        const kind = IMAGE_KINDS.find((k) => k.magic(data));
+        if (!kind) throw new HttpError(400, "Нужна картинка PNG, JPG или WEBP");
+        if (data.length > MAX_IMAGE_BYTES) throw new HttpError(413, "Картинка больше 8 МБ");
+        const dir = imagesDir(app.config);
+        mkdirSync(dir, { recursive: true });
+        const file = `image-${Date.now()}-${randomBytes(3).toString("hex")}${kind.ext}`;
+        writeFileSync(path.join(dir, file), data);
+        send(res, 200, { file });
+        return;
+      }
+
+      case "GET /api/images/:": {
+        const file = parts[2];
+        const kind = IMAGE_KINDS.find((k) => file.endsWith(k.ext));
+        const full = path.join(imagesDir(app.config), file);
+        if (!/^[\w-][\w.-]*$/.test(file) || !kind || !existsSync(full)) throw new HttpError(404, "Нет такой картинки");
+        sendFile(req, res, full, kind.type);
+        return;
+      }
+
       case "GET /api/channels/:/preview.jpg": {
         const name = parts[2];
         const out = path.join(previewsDir, `${name.replace(/[^\w.-]/g, "_")}.jpg`);
@@ -201,8 +252,20 @@ export function startPanel(app: ClipperApp) {
         return;
       }
 
-      case "POST /api/clips/:/publish":
-        app.publish(parts[2], true);
+      case "POST /api/clips/:/publish": {
+        const body = await readJson(req);
+        app.publish(parts[2], body.platform === "tiktok" ? "tiktok" : "youtube", true);
+        send(res, 200, { ok: true });
+        return;
+      }
+
+      case "POST /api/channels/:/pause":
+      case "POST /api/channels/:/resume":
+        try {
+          app.setPaused(parts[2], parts[3] === "pause");
+        } catch (error) {
+          throw new HttpError(400, (error as Error).message);
+        }
         send(res, 200, { ok: true });
         return;
 
@@ -221,7 +284,7 @@ export function startPanel(app: ClipperApp) {
           throw new HttpError(400, "Нужны Client ID и Client Secret");
         }
         const state = randomBytes(16).toString("hex");
-        oauthStates.add(state);
+        oauthStates.set(state, { provider: "youtube", verifier: "" });
         send(res, 200, { authUrl: youtubeAuthUrl(process.env.YOUTUBE_CLIENT_ID, redirectUri, state) });
         return;
       }
@@ -229,6 +292,29 @@ export function startPanel(app: ClipperApp) {
       case "POST /api/youtube/disconnect":
         setEnv("YOUTUBE_REFRESH_TOKEN", null);
         app.log(null, "YouTube отключён");
+        app.changed();
+        send(res, 200, { ok: true });
+        return;
+
+      case "POST /api/tiktok/connect": {
+        const body = await readJson(req);
+        const clientKey = String(body.clientKey ?? "").trim();
+        const clientSecret = String(body.clientSecret ?? "").trim();
+        if (clientKey) setEnv("TIKTOK_CLIENT_KEY", clientKey);
+        if (clientSecret) setEnv("TIKTOK_CLIENT_SECRET", clientSecret);
+        if (!process.env.TIKTOK_CLIENT_KEY || !process.env.TIKTOK_CLIENT_SECRET) {
+          throw new HttpError(400, "Нужны Client Key и Client Secret");
+        }
+        const state = randomBytes(16).toString("hex");
+        const { url: authUrl, verifier } = tiktokAuthStart(process.env.TIKTOK_CLIENT_KEY, redirectUri, state);
+        oauthStates.set(state, { provider: "tiktok", verifier });
+        send(res, 200, { authUrl });
+        return;
+      }
+
+      case "POST /api/tiktok/disconnect":
+        setEnv("TIKTOK_REFRESH_TOKEN", null);
+        app.log(null, "TikTok отключён");
         app.changed();
         send(res, 200, { ok: true });
         return;

@@ -16,6 +16,12 @@ export class HighlightDetector {
   private chatStartedAt: number | null = null;
   private loudness: number[] = [];
   private lastTrigger = -Infinity;
+  // Since when chat / sound have been above the bar without a break.
+  private chatHotSince: number | null = null;
+  private loudSince: number | null = null;
+  // Last time either was above the bar, so a clip can run on while the
+  // moment lasts.
+  lastHotAt = -Infinity;
   private keywords: string[];
   private opts: Config["detector"];
   private segmentSeconds: number;
@@ -63,9 +69,17 @@ export class HighlightDetector {
     if (this.chatHistory.length > chat.baselineSeconds) this.chatHistory.shift();
 
     if (now - this.chatStartedAt < chat.warmupSeconds * 1000) return null;
-    if (window < chat.minMessages || window < baseline * chat.multiplier) return null;
+    if (window < chat.minMessages || window < baseline * chat.multiplier) {
+      this.chatHotSince = null;
+      return null;
+    }
+    this.lastHotAt = now;
+    this.chatHotSince ??= now;
+    // The window already spans several seconds, so the surge counts from
+    // the first second it was over the bar.
+    if (now - this.chatHotSince < this.opts.sustainSeconds * 1000) return null;
     return this.fire(
-      now,
+      this.chatHotSince,
       `чат: ${window} сообщений за ${chat.windowSeconds} с (обычно ${baseline.toFixed(1)})`,
     );
   }
@@ -83,11 +97,23 @@ export class HighlightDetector {
     this.loudness.push(meanDb);
     if (this.loudness.length > needed) this.loudness.shift();
 
-    if (!ready || meanDb - baseline < audio.thresholdDb) return null;
+    if (!ready || meanDb - baseline < audio.thresholdDb) {
+      this.loudSince = null;
+      return null;
+    }
+    this.lastHotAt = at;
+    // `at` is the segment's middle; the loud stretch began half a segment earlier.
+    this.loudSince ??= at - (this.segmentSeconds * 1000) / 2;
+    if (at + (this.segmentSeconds * 1000) / 2 - this.loudSince < this.opts.sustainSeconds * 1000) return null;
     return this.fire(
-      at,
+      this.loudSince,
       `звук: ${meanDb.toFixed(1)} дБ (обычно ${baseline.toFixed(1)} дБ)`,
     );
+  }
+
+  // No new moments start before `until`: the clip being made covers them.
+  holdUntil(until: number) {
+    this.lastTrigger = Math.max(this.lastTrigger, until - this.opts.cooldownSeconds * 1000);
   }
 
   manual(now: number): Trigger {

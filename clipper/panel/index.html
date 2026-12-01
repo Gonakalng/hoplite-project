@@ -43,8 +43,17 @@
               <select data-path="clip.layout">
                 <option value="auto">Вебка сверху, игра снизу</option>
                 <option value="blur">Весь кадр на размытом фоне</option>
+                <option value="image">Картинка вместо вебки, игра снизу</option>
               </select>
             </label>
+            <div class="row image-row" data-show-if="clip.layout=image">
+              <span>Картинка вместо вебки<small>PNG, JPG или WEBP до 8 МБ; любая форма — поместится целиком</small></span>
+              <div class="image-field">
+                <img alt="Картинка вместо вебки" hidden />
+                <input type="hidden" data-path="clip.image" />
+                <label class="ghost button">Выбрать картинку<input type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
+              </div>
+            </div>
             <label class="row">
               <span>Приближение вебки <output data-for="clip.webcamZoom"></output><small>1 — вебка целиком; больше — лицо крупнее, оно всегда в центре</small></span>
               <input type="range" min="1" max="3" step="0.1" data-path="clip.webcamZoom" data-type="number" />
@@ -56,6 +65,10 @@
             <label class="row">
               <span>Секунд после момента</span>
               <input type="number" min="0" max="60" data-path="clip.postRollSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Самый длинный клип, секунд<small>пока чат или крик не стихают, клип растёт до этой длины</small></span>
+              <input type="number" min="15" max="180" data-path="clip.maxSeconds" data-type="number" />
             </label>
             <label class="row check">
               <input type="checkbox" data-path="clip.title" />
@@ -102,6 +115,10 @@
             <label class="row">
               <span>Пауза между клипами, секунд<small>чтобы не резать один момент несколько раз</small></span>
               <input type="number" min="10" max="3600" data-path="detector.cooldownSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Всплеск должен длиться, секунд<small>больше — только настоящие моменты, короткие выкрики не режутся; 0 — любой всплеск</small></span>
+              <input type="number" min="0" max="30" data-path="detector.sustainSeconds" data-type="number" />
             </label>
             <label class="row check">
               <input type="checkbox" data-path="detector.chat.enabled" />
@@ -194,6 +211,46 @@
             </label>
           </fieldset>
 
+          <fieldset>
+            <legend>Публикация в TikTok</legend>
+            <div class="tt-connected" hidden>
+              <p class="ok">TikTok подключён.</p>
+              <button type="button" id="tt-disconnect" class="ghost">Отключить</button>
+            </div>
+            <div class="tt-connect" hidden>
+              <p class="hint">
+                Один раз: на <a href="https://developers.tiktok.com/apps" target="_blank" rel="noreferrer">developers.tiktok.com</a> создайте приложение,
+                добавьте <b>Login Kit</b> (платформа Desktop) и <b>Content Posting API</b> с включённым <b>Direct Post</b>, в Redirect URI впишите
+                <code>http://127.0.0.1:4545/oauth/callback</code>, затем вставьте сюда Client Key и Client Secret.
+                Пока TikTok не проверит приложение, видео публикуются только как «Только я».
+              </p>
+              <label class="row"><span>Client Key</span><input type="text" id="tt-client-key" autocomplete="off" /></label>
+              <label class="row"><span>Client Secret</span><input type="password" id="tt-client-secret" autocomplete="off" /></label>
+              <button type="button" id="tt-connect" class="primary">Подключить TikTok</button>
+            </div>
+            <label class="row check">
+              <input type="checkbox" data-path="publish.tiktok.enabled" />
+              <span>Публиковать клипы автоматически</span>
+            </label>
+            <label class="row">
+              <span>Кто видит видео</span>
+              <select data-path="publish.tiktok.privacy">
+                <option value="SELF_ONLY">Только я — сначала посмотреть самому</option>
+                <option value="MUTUAL_FOLLOW_FRIENDS">Друзья</option>
+                <option value="FOLLOWER_OF_CREATOR">Подписчики</option>
+                <option value="PUBLIC_TO_EVERYONE">Все</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Не больше видео в час</span>
+              <input type="number" min="1" max="20" data-path="publish.tiktok.maxPerHour" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Подпись<small>{title} — название момента, {channel} — стример, {url} — ссылка на стрим</small></span>
+              <input type="text" data-path="publish.tiktok.title" />
+            </label>
+          </fieldset>
+
           <div class="save-bar">
             <span id="dirty" hidden>Есть несохранённые изменения</span>
             <button type="button" id="reset" class="ghost">Отменить</button>
@@ -206,6 +263,22 @@
         <ol id="log" class="log"></ol>
       </section>
     </main>
+
+    <dialog id="channel-dialog" class="channel-dialog">
+      <form id="channel-form" class="settings">
+        <header>
+          <h2 id="channel-dialog-title"></h2>
+          <p>Отметьте «своё», чтобы задать значение только для этого стримера. Без отметки берётся из общих настроек.</p>
+        </header>
+        <div id="channel-fields"></div>
+        <div class="save-bar">
+          <button type="button" id="channel-reset" class="ghost">Всё как в общих</button>
+          <button type="button" id="channel-cancel" class="ghost">Закрыть</button>
+          <button class="primary">Сохранить</button>
+        </div>
+      </form>
+      <div id="dialog-toasts" class="toasts" aria-live="polite"></div>
+    </dialog>
 
     <div id="toasts" class="toasts" aria-live="polite"></div>
     <script src="panel.js" type="module"></script>

@@ -1,8 +1,8 @@
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "./config.ts";
+import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
-import { chooseLayout, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
+import { chooseLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
 import { captionsToAss, fontsDir, momentTitle, transcribeClip, writeAss } from "./subtitles.ts";
 import { run } from "./tools.ts";
@@ -40,6 +40,14 @@ function source(opts: Source) {
 
 async function detectLayout(opts: Source): Promise<Layout> {
   const { config, log } = opts;
+  if (config.clip.layout === "image") {
+    if (imageFile(config)) {
+      log("картинка вместо вебки, снизу игра");
+      return { kind: "image", camH: IMAGE_H };
+    }
+    log("картинка вместо вебки не выбрана или удалена: весь кадр на размытом фоне");
+    return { kind: "blur" };
+  }
   const { cwd, offset, duration, input } = source(opts);
   let layout: Layout = { kind: "blur" };
   if (config.clip.layout === "auto") {
@@ -73,6 +81,19 @@ function copyFonts(cwd: string) {
   for (const font of readdirSync(fontsDir)) {
     if (/\.(ttf|otf)$/i.test(font)) copyFileSync(path.join(fontsDir, font), path.join(cwd, "fonts", font));
   }
+}
+
+function imageFile(config: Config) {
+  if (!config.clip.image) return null;
+  const file = path.join(imagesDir(config), config.clip.image);
+  return existsSync(file) ? file : null;
+}
+
+// The picture as a second input, as long as the clip: a single frame would
+// end the stack before the stream's first frame arrives.
+function imageInput(layout: Layout, config: Config, seconds: number) {
+  if (layout.kind !== "image") return [];
+  return ["-loop", "1", "-t", seconds.toFixed(2), "-i", imageFile(config)!];
 }
 
 export async function cutClip(
@@ -134,6 +155,7 @@ export async function cutClip(
       [
         "-hide_banner", "-loglevel", "error", "-y",
         ...seek,
+        ...imageInput(layout, config, duration),
         "-filter_complex", layoutFilter(layout, subtitles),
         "-map", "[v]",
         "-map", "0:a:0?",
@@ -184,6 +206,7 @@ export async function previewFrame(opts: Source & { out: string }) {
         "-hide_banner", "-loglevel", "error", "-y",
         "-ss", (source(opts).offset + duration / 2).toFixed(2),
         "-i", source(opts).input,
+        ...imageInput(layout, config, duration),
         "-filter_complex", layoutFilter(layout, `ass=${ass}:fontsdir=fonts`),
         "-map", "[v]",
         "-frames:v", "1",

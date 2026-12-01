@@ -11,9 +11,12 @@ export type ClipRecord = {
   reason: string;
   title: string | null;
   durationSeconds: number;
-  layout: "split" | "face" | "blur";
+  layout: "split" | "face" | "blur" | "image";
   youtubeId?: string;
+  // Error of the last YouTube upload.
   publishError?: string;
+  tiktokId?: string;
+  tiktokError?: string;
 };
 
 // The list of made clips, kept in clips.json next to the videos.

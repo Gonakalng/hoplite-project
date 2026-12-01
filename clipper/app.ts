@@ -3,9 +3,11 @@ import path from "node:path";
 import { watchTwitchChat } from "./chat.ts";
 import { ClipStore } from "./clips.ts";
 import {
+  channelConfig,
   channelName,
   type ChannelConfig,
   type Config,
+  normalizeChannelSettings,
   normalizeConfig,
   root,
   saveConfig,
@@ -17,7 +19,10 @@ import { HighlightDetector, type Trigger } from "./detector.ts";
 import { meanVolume, Recorder } from "./recorder.ts";
 import { ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
+import { tiktokConnected, uploadToTiktok } from "./tiktok.ts";
 import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
+
+export type Platform = "youtube" | "tiktok";
 
 export type LogLine = { time: number; channel: string | null; message: string };
 export type AppEvent = { type: "log"; line: LogLine } | { type: "changed" };
@@ -37,14 +42,15 @@ class ChannelRunner {
     this.app = app;
     this.channel = channel;
     this.name = channelName(channel);
-    const config = app.config;
+    const config = this.config;
     // A fresh folder per start, so a removed and re-added channel never
     // shares one with the old recorder that is still shutting down.
     this.dir = path.join(app.workDir, "buffer", `${this.name}-${Date.now()}`);
     mkdirSync(this.dir, { recursive: true });
     this.detector = new HighlightDetector(config.detector, config.segmentSeconds);
-    this.recorder = new Recorder(channel.url, this.dir, tools, config, this.log, (segment) => {
-      if (!app.config.detector.audio.enabled) return;
+    // Recording settings are common to all channels, read live from app.config.
+    this.recorder = new Recorder(channel.url, this.dir, tools, app.config, this.log, (segment) => {
+      if (!this.config.detector.audio.enabled) return;
       meanVolume(tools.ffmpeg, segment.file).then((db) => {
         const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
         if (trigger) void this.clip(trigger);
@@ -69,6 +75,12 @@ class ChannelRunner {
 
   log = (message: string) => this.app.log(this.name, message);
 
+  // Common settings with this streamer's own on top. Looked up each time:
+  // saving settings replaces the channel objects in the config.
+  get config() {
+    return channelConfig(this.app.config, this.app.config.channels.find((c) => channelName(c) === this.name));
+  }
+
   stop() {
     this.controller.abort();
     // Give ffmpeg a moment to close its files before removing them.
@@ -90,19 +102,30 @@ class ChannelRunner {
 
   private async clip(trigger: Trigger) {
     if (!this.recorder.live || this.clipping) return;
-    const config = this.app.config;
+    const config = this.config;
     const signal = this.controller.signal;
     this.clipping = { reason: trigger.reason, stage: "жду конец момента", since: Date.now() };
     this.app.changed();
     try {
       this.log(`момент! ${trigger.reason}`);
       const from = trigger.at - config.clip.preRollSeconds * 1000;
-      const to = trigger.at + config.clip.postRollSeconds * 1000;
-      // Wait for the stream to deliver the seconds after the moment.
-      const deadline = Date.now() + config.clip.postRollSeconds * 1000 + 30_000;
-      while (Date.now() < deadline && !signal.aborted) {
+      const post = config.clip.postRollSeconds * 1000;
+      const longest = from + config.clip.maxSeconds * 1000;
+      let to = trigger.at + post;
+      // Wait for the seconds after the moment. While chat or sound stay above
+      // the bar the moment isn't over, so the clip grows with it.
+      while (!signal.aborted) {
+        const surgeEnd = Math.min(longest, this.detector.lastHotAt + post);
+        if (surgeEnd > to) {
+          to = surgeEnd;
+          if (this.clipping) this.clipping.stage = "момент продолжается, записываю дальше";
+          this.app.changed();
+        }
+        this.detector.holdUntil(to);
         const last = this.recorder.segments.at(-1);
         if (last && last.wallEnd >= to) break;
+        // The stream stalled: cut what there is.
+        if (Date.now() > to + 30_000) break;
         await new Promise((r) => setTimeout(r, 1000));
       }
       const last = this.recorder.segments.at(-1);
@@ -148,7 +171,8 @@ class ChannelRunner {
         layout: layout.kind,
       });
       this.lastClipAt = Date.now();
-      if (config.publish.youtube.enabled) this.app.publish(id, false);
+      if (config.publish.youtube.enabled) this.app.publish(id, "youtube", false);
+      if (config.publish.tiktok.enabled) this.app.publish(id, "tiktok", false);
     } catch (error) {
       this.log(`не удалось вырезать клип: ${(error as Error).message}`);
     } finally {
@@ -169,7 +193,7 @@ class ChannelRunner {
       history: session,
       from: segments[0].wallStart,
       to: last.wallEnd,
-      config: this.app.config,
+      config: this.config,
       log: this.log,
       out,
     });
@@ -192,6 +216,7 @@ class ChannelRunner {
         : null,
       clipping: this.clipping,
       lastClipAt: this.lastClipAt,
+      detector: this.config.detector,
     };
   }
 }
@@ -209,7 +234,7 @@ export class ClipperApp {
   clips: ClipStore;
   channels = new Map<string, ChannelRunner>();
   private listeners = new Set<(event: AppEvent) => void>();
-  private uploads: number[] = [];
+  private uploads: Record<Platform, number[]> = { youtube: [], tiktok: [] };
   private uploadQueue = Promise.resolve();
 
   constructor(config: Config) {
@@ -261,7 +286,7 @@ export class ClipperApp {
       }
       this.setup.ready = true;
       this.setStage("Готово, слежу за каналами");
-      for (const channel of this.config.channels) this.startChannel(channel);
+      for (const channel of this.config.channels) if (!channel.paused) this.startChannel(channel);
     } catch (error) {
       this.setup.error = (error as Error).message;
       this.log(null, `Не удалось запуститься: ${this.setup.error}`);
@@ -302,16 +327,36 @@ export class ClipperApp {
     this.changed();
   }
 
-  clipNow(name: string) {
+  // Stop: no recording, no clips, nothing downloaded until started again.
+  setPaused(name: string, paused: boolean) {
+    const channel = this.config.channels.find((c) => channelName(c) === name);
+    if (!channel) throw new Error("Нет такого канала");
+    if (paused) {
+      channel.paused = true;
+      this.channels.get(name)?.stop();
+      this.channels.delete(name);
+    } else {
+      delete channel.paused;
+      if (!this.channels.has(name)) this.startChannel(channel);
+    }
+    saveConfig(this.config);
+    this.log(name, paused ? "остановлен: не записываю и не режу" : "запущен снова");
+    this.changed();
+  }
+
+  private runner(name: string) {
     const runner = this.channels.get(name);
-    if (!runner) throw new Error("Нет такого канала");
-    return runner.manual();
+    if (runner) return runner;
+    const paused = this.config.channels.some((c) => channelName(c) === name && c.paused);
+    throw new Error(paused ? "Канал остановлен: нажмите «Запустить»" : "Нет такого канала");
+  }
+
+  clipNow(name: string) {
+    return this.runner(name).manual();
   }
 
   async preview(name: string, out: string) {
-    const runner = this.channels.get(name);
-    if (!runner) throw new Error("Нет такого канала");
-    await runner.preview(out);
+    await this.runner(name).preview(out);
   }
 
   // Settings from the panel. Channels, folder and port aren't edited here.
@@ -325,7 +370,7 @@ export class ClipperApp {
     });
     // Mutated in place: recorders and clips read this same object.
     Object.assign(this.config, next);
-    for (const runner of this.channels.values()) runner.detector.setOptions(this.config.detector);
+    for (const runner of this.channels.values()) runner.detector.setOptions(runner.config.detector);
     saveConfig(this.config);
     this.log(null, "Настройки сохранены");
     if (this.setup.ready && next.subtitles.model !== previousModel) {
@@ -338,24 +383,44 @@ export class ClipperApp {
     this.changed();
   }
 
+  // A streamer's own settings from the panel; replaces all of them, so a
+  // setting left out goes back to the common value.
+  updateChannelSettings(name: string, input: unknown) {
+    const channel = this.config.channels.find((c) => channelName(c) === name);
+    if (!channel) throw new Error("Нет такого канала");
+    const settings = normalizeChannelSettings(input);
+    if (Object.keys(settings).length) channel.settings = settings;
+    else delete channel.settings;
+    const runner = this.channels.get(name);
+    runner?.detector.setOptions(runner.config.detector);
+    saveConfig(this.config);
+    this.log(name, "свои настройки сохранены");
+    this.changed();
+  }
+
   // Uploads go one at a time; automatic ones also respect the hourly limit
-  // so a hype moment on several channels doesn't flood the YouTube channel.
-  publish(id: string, manual: boolean) {
+  // so a hype moment on several channels doesn't flood the account.
+  publish(id: string, platform: Platform, manual: boolean) {
     this.uploadQueue = this.uploadQueue.then(async () => {
       const clip = this.clips.get(id);
-      if (!clip || clip.youtubeId) return;
-      const opts = this.config.publish.youtube;
+      if (!clip) return;
+      const youtube = platform === "youtube";
+      if (youtube ? clip.youtubeId : clip.tiktokId) return;
+      const label = youtube ? "YouTube" : "TikTok";
+      const errorKey = youtube ? "publishError" : "tiktokError";
+      const opts = this.config.publish[platform];
       const log = (m: string) => this.log(clip.channel, m);
-      if (!youtubeCredentials()) {
-        if (manual) this.clips.update(id, { publishError: "YouTube не подключён" });
-        else log("публикация включена, но YouTube не подключён");
+      if (!(youtube ? youtubeCredentials() !== null : tiktokConnected())) {
+        if (manual) this.clips.update(id, { [errorKey]: `${label} не подключён` });
+        else log(`публикация в ${label} включена, но ${label} не подключён`);
         this.changed();
         return;
       }
+      const uploads = this.uploads[platform];
       const hourAgo = Date.now() - 3_600_000;
-      while (this.uploads.length && this.uploads[0] < hourAgo) this.uploads.shift();
-      if (!manual && this.uploads.length >= opts.maxPerHour) {
-        log(`лимит ${opts.maxPerHour} видео в час, этот клип не публикую`);
+      while (uploads.length && uploads[0] < hourAgo) uploads.shift();
+      if (!manual && uploads.length >= opts.maxPerHour) {
+        log(`${label}: лимит ${opts.maxPerHour} видео в час, этот клип не публикую`);
         return;
       }
       const fill = (s: string) =>
@@ -363,20 +428,34 @@ export class ClipperApp {
           .replaceAll("{title}", clip.title ?? `${clip.channel}: момент со стрима`)
           .replaceAll("{channel}", clip.channel)
           .replaceAll("{url}", clip.url);
+      const file = path.join(this.clips.dir, clip.file);
       try {
-        this.clips.update(id, { publishError: undefined });
-        const youtubeId = await uploadToYoutube(path.join(this.clips.dir, clip.file), {
-          title: fill(opts.title),
-          description: fill(opts.description),
-          tags: opts.tags,
-          privacy: opts.privacy,
-        });
-        this.uploads.push(Date.now());
-        this.clips.update(id, { youtubeId });
-        log(`опубликовано: https://youtube.com/shorts/${youtubeId} (${opts.privacy})`);
+        this.clips.update(id, { [errorKey]: undefined });
+        this.changed();
+        if (youtube) {
+          const yt = this.config.publish.youtube;
+          const youtubeId = await uploadToYoutube(file, {
+            title: fill(yt.title),
+            description: fill(yt.description),
+            tags: yt.tags,
+            privacy: yt.privacy,
+          });
+          this.clips.update(id, { youtubeId });
+          log(`опубликовано: https://youtube.com/shorts/${youtubeId} (${yt.privacy})`);
+        } else {
+          const tt = this.config.publish.tiktok;
+          const tiktokId = await uploadToTiktok(file, {
+            title: fill(tt.title),
+            privacy: tt.privacy,
+            durationSeconds: clip.durationSeconds,
+          });
+          this.clips.update(id, { tiktokId });
+          log(`опубликовано в TikTok (${tt.privacy === "SELF_ONLY" ? "видно только вам" : tt.privacy})`);
+        }
+        uploads.push(Date.now());
       } catch (error) {
-        this.clips.update(id, { publishError: (error as Error).message });
-        log(`ошибка публикации: ${(error as Error).message}`);
+        this.clips.update(id, { [errorKey]: (error as Error).message });
+        log(`ошибка публикации в ${label}: ${(error as Error).message}`);
       }
       this.changed();
     });
@@ -395,24 +474,28 @@ export class ClipperApp {
       setup: this.setup,
       channels: this.config.channels.map((c) => {
         const name = channelName(c);
-        return (
-          this.channels.get(name)?.status() ?? {
-            name,
-            url: c.url,
-            platform: new URL(c.url).hostname.replace(/^www\./, ""),
-            state: "starting",
-            recordedSeconds: 0,
-            chat: null,
-            loudness: null,
-            clipping: null,
-            lastClipAt: null,
-          }
-        );
+        const status = this.channels.get(name)?.status() ?? {
+          name,
+          url: c.url,
+          platform: new URL(c.url).hostname.replace(/^www\./, ""),
+          state: c.paused ? "paused" : "starting",
+          recordedSeconds: 0,
+          chat: null,
+          loudness: null,
+          clipping: null,
+          lastClipAt: null,
+          detector: channelConfig(this.config, c).detector,
+        };
+        return { ...status, settings: c.settings ?? {} };
       }),
       clips: this.clips.clips,
       youtube: {
         connected: youtubeCredentials() !== null,
         hasClient: Boolean(process.env.YOUTUBE_CLIENT_ID && process.env.YOUTUBE_CLIENT_SECRET),
+      },
+      tiktok: {
+        connected: tiktokConnected(),
+        hasClient: Boolean(process.env.TIKTOK_CLIENT_KEY && process.env.TIKTOK_CLIENT_SECRET),
       },
     };
   }

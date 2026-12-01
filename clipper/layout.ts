@@ -16,7 +16,13 @@ export type Layout =
   // The camera fills the stream (just chatting, IRL): crop 9:16 around the face.
   | { kind: "face"; crop: Rect }
   // No face found: whole frame over a blurred copy of itself.
-  | { kind: "blur" };
+  | { kind: "blur" }
+  // A picture chosen in the panel instead of a webcam, game below. The
+  // picture is the second ffmpeg input.
+  | { kind: "image"; camH: number };
+
+// Height of the picture panel: like a typical webcam panel.
+export const IMAGE_H = 760;
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
 const even = (v: number) => 2 * Math.round(v / 2);
@@ -158,10 +164,28 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
         `[b]scale=${OUT_W}:-2[fg];` +
         `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1${subs}[v]`
       );
+    case "image": {
+      // Any shape of picture fits whole, over a blurred copy of itself; the
+      // game is the middle of the frame, as tall as the stream.
+      const h = layout.camH;
+      const gameH = OUT_H - h;
+      return (
+        "[1:v]split=2[ia][ib];" +
+        `[ia]scale=${OUT_W}:${h}:force_original_aspect_ratio=increase,crop=${OUT_W}:${h},boxblur=20:2[ibg];` +
+        `[ib]scale=${OUT_W}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2[ifg];` +
+        `[ibg][ifg]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setsar=1[top];` +
+        `[0:v]crop='min(iw,ih*${OUT_W}/${gameH})':ih,scale=${OUT_W}:${gameH}:flags=lanczos,format=yuv420p,setsar=1[bottom];` +
+        `[top][bottom]vstack=shortest=1${subs}[v]`
+      );
+    }
   }
 }
 
 // Where the moment's name goes: on the seam between webcam and game, or just
 // above the picture in the other layouts.
 export const titleY = (layout: Layout) =>
-  layout.kind === "split" ? layout.camH : layout.kind === "blur" ? Math.round(OUT_H * 0.27) : Math.round(OUT_H * 0.18);
+  layout.kind === "split" || layout.kind === "image"
+    ? layout.camH
+    : layout.kind === "blur"
+      ? Math.round(OUT_H * 0.27)
+      : Math.round(OUT_H * 0.18);
