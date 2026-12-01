@@ -1,0 +1,126 @@
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+export const root = path.join(import.meta.dirname, "..");
+
+export type ChannelConfig = {
+  // Anything yt-dlp can open live: Twitch, YouTube, Kick...
+  url: string;
+  // Folder and log name; derived from the URL when omitted.
+  name?: string;
+};
+
+export type Privacy = "private" | "unlisted" | "public";
+
+export type Config = {
+  channels: ChannelConfig[];
+  workDir: string;
+  quality: string;
+  segmentSeconds: number;
+  bufferMinutes: number;
+  clip: {
+    preRollSeconds: number;
+    postRollSeconds: number;
+    vertical: boolean;
+  };
+  detector: {
+    cooldownSeconds: number;
+    chat: {
+      enabled: boolean;
+      windowSeconds: number;
+      baselineSeconds: number;
+      warmupSeconds: number;
+      minMessages: number;
+      multiplier: number;
+      keywords: string[];
+    };
+    audio: {
+      enabled: boolean;
+      baselineSeconds: number;
+      thresholdDb: number;
+    };
+  };
+  publish: {
+    youtube: {
+      enabled: boolean;
+      privacy: Privacy;
+      maxPerHour: number;
+      title: string;
+      description: string;
+      tags: string[];
+    };
+  };
+};
+
+export const defaults: Config = {
+  channels: [],
+  workDir: "out/clipper",
+  quality: "best[height<=1080]/best",
+  segmentSeconds: 2,
+  bufferMinutes: 10,
+  clip: { preRollSeconds: 25, postRollSeconds: 10, vertical: true },
+  detector: {
+    cooldownSeconds: 90,
+    chat: {
+      enabled: true,
+      windowSeconds: 10,
+      baselineSeconds: 300,
+      warmupSeconds: 60,
+      minMessages: 15,
+      multiplier: 3,
+      keywords: [],
+    },
+    audio: { enabled: true, baselineSeconds: 120, thresholdDb: 10 },
+  },
+  publish: {
+    youtube: {
+      enabled: false,
+      privacy: "private",
+      maxPerHour: 4,
+      title: "{channel}: момент со стрима #shorts",
+      description: "Клип со стрима {url}",
+      tags: ["shorts", "stream"],
+    },
+  },
+};
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function merge<T>(base: T, override: unknown): T {
+  if (!isObject(base) || !isObject(override)) {
+    return (override === undefined ? base : override) as T;
+  }
+  const result: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    result[key] = merge((base as Record<string, unknown>)[key], value);
+  }
+  return result as T;
+}
+
+export function channelName(channel: ChannelConfig): string {
+  if (channel.name) return channel.name;
+  const url = new URL(channel.url);
+  const last = url.pathname.split("/").filter(Boolean).pop();
+  return (last ?? url.hostname).replace(/[^\w.-]/g, "_");
+}
+
+export function twitchLogin(channel: ChannelConfig): string | null {
+  const url = new URL(channel.url);
+  if (!/(^|\.)twitch\.tv$/.test(url.hostname)) return null;
+  return url.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ?? null;
+}
+
+export function loadConfig(file = path.join(root, "clipper.config.json")) {
+  if (!existsSync(file)) {
+    copyFileSync(path.join(root, "clipper.config.example.json"), file);
+    console.log(
+      `Создал ${path.relative(root, file)} из примера. Впишите туда своих стримеров.`,
+    );
+  }
+  const config = merge(defaults, JSON.parse(readFileSync(file, "utf8")));
+  if (config.channels.length === 0) {
+    throw new Error(`В ${file} нет ни одного канала в "channels".`);
+  }
+  return { ...config, workDir: path.resolve(root, config.workDir) };
+}

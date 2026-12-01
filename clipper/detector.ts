@@ -1,0 +1,90 @@
+import type { Config } from "./config.ts";
+
+export type Trigger = { at: number; reason: string };
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+};
+
+// Finds moments worth clipping from two signals: chat suddenly getting much
+// busier than usual, and the stream suddenly getting much louder than usual.
+// Time is passed in so the logic can be tested without waiting.
+export class HighlightDetector {
+  private chatBuckets = new Map<number, number>();
+  private chatHistory: number[] = [];
+  private chatStartedAt: number | null = null;
+  private loudness: number[] = [];
+  private lastTrigger = -Infinity;
+  private keywords: string[];
+  private opts: Config["detector"];
+  private segmentSeconds: number;
+
+  constructor(opts: Config["detector"], segmentSeconds: number) {
+    this.opts = opts;
+    this.segmentSeconds = segmentSeconds;
+    this.keywords = opts.chat.keywords.map((k) => k.toLowerCase());
+  }
+
+  addChatMessage(text: string, at: number) {
+    const lower = text.toLowerCase();
+    // A message with a reaction keyword counts double.
+    const weight = this.keywords.some((k) => lower.includes(k)) ? 2 : 1;
+    const second = Math.floor(at / 1000);
+    this.chatBuckets.set(second, (this.chatBuckets.get(second) ?? 0) + weight);
+  }
+
+  // Call once a second.
+  tickChat(now: number): Trigger | null {
+    const { chat } = this.opts;
+    if (!chat.enabled) return null;
+    this.chatStartedAt ??= now;
+    const nowSecond = Math.floor(now / 1000);
+    let window = 0;
+    for (const [second, count] of this.chatBuckets) {
+      if (second <= nowSecond - chat.windowSeconds) this.chatBuckets.delete(second);
+      else if (second <= nowSecond) window += count;
+    }
+    const baseline = this.chatHistory.length
+      ? this.chatHistory.reduce((a, b) => a + b, 0) / this.chatHistory.length
+      : 0;
+    this.chatHistory.push(window);
+    if (this.chatHistory.length > chat.baselineSeconds) this.chatHistory.shift();
+
+    if (now - this.chatStartedAt < chat.warmupSeconds * 1000) return null;
+    if (window < chat.minMessages || window < baseline * chat.multiplier) return null;
+    return this.fire(
+      now,
+      `чат: ${window} сообщений за ${chat.windowSeconds} с (обычно ${baseline.toFixed(1)})`,
+    );
+  }
+
+  // Mean loudness of one finished segment, in dB.
+  addLoudness(meanDb: number, at: number): Trigger | null {
+    const { audio } = this.opts;
+    if (!audio.enabled || !Number.isFinite(meanDb)) return null;
+    const needed = Math.max(3, Math.round(audio.baselineSeconds / this.segmentSeconds));
+    // Median, so a few silent or very loud segments don't skew "normal".
+    const baseline = median(this.loudness);
+    const ready = this.loudness.length >= needed;
+    this.loudness.push(meanDb);
+    if (this.loudness.length > needed) this.loudness.shift();
+
+    if (!ready || meanDb - baseline < audio.thresholdDb) return null;
+    return this.fire(
+      at,
+      `звук: ${meanDb.toFixed(1)} дБ (обычно ${baseline.toFixed(1)} дБ)`,
+    );
+  }
+
+  manual(now: number): Trigger {
+    this.lastTrigger = now;
+    return { at: now, reason: "вручную" };
+  }
+
+  private fire(at: number, reason: string): Trigger | null {
+    if (at - this.lastTrigger < this.opts.cooldownSeconds * 1000) return null;
+    this.lastTrigger = at;
+    return { at, reason };
+  }
+}

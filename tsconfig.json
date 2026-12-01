@@ -13,5 +13,5 @@
     "noUnusedLocals": true,
     "allowImportingTsExtensions": true
   },
-  "exclude": ["remotion.config.ts"]
+  "exclude": ["remotion.config.ts", "out", "tools", "node_modules"]
 }
