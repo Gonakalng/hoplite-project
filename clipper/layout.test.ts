@@ -56,6 +56,21 @@ test("a misread border is replaced by a 16:9 guess", () => {
   assert.ok(layout.cam.h > 0.1, JSON.stringify(layout.cam));
 });
 
+test("zoom keeps the faces centered and inside the crop", () => {
+  const rect = { left: 0.75, right: 0.99, top: 0.3, bottom: 0.55 };
+  const f = face(0.82, 0.38, 0.03, 0.05);
+  const whole = chooseLayout([f], aspect, rect, 1);
+  const zoomed = chooseLayout([f], aspect, rect, 1.5);
+  assert.ok(whole.kind === "split" && zoomed.kind === "split");
+  if (whole.kind !== "split" || zoomed.kind !== "split") return;
+  assert.ok(zoomed.cam.w < whole.cam.w * 0.7);
+  assert.ok(zoomed.cam.x <= f.x && zoomed.cam.x + zoomed.cam.w >= f.x + f.w);
+  assert.ok(zoomed.cam.y <= f.y && zoomed.cam.y + zoomed.cam.h >= f.y + f.h);
+  const center = zoomed.cam.x + zoomed.cam.w / 2;
+  assert.ok(Math.abs(center - (f.x + f.w / 2)) < 0.005, "face is centered");
+  assert.ok(zoomed.cam.x >= whole.cam.x && zoomed.cam.x + zoomed.cam.w <= whole.cam.x + whole.cam.w + 1e-9);
+});
+
 test("camera on the whole screen: 9:16 crop around the face", () => {
   const layout = chooseLayout([face(0.6, 0.2, 0.15, 0.3)], aspect);
   assert.equal(layout.kind, "face");

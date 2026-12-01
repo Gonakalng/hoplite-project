@@ -27,6 +27,8 @@ export type Config = {
     layout: "auto" | "blur";
     // Name of the moment between webcam and game, taken from what was said.
     title: boolean;
+    // How much closer than the whole webcam to show the faces; 1 = whole webcam.
+    webcamZoom: number;
   };
   subtitles: {
     enabled: boolean;
@@ -71,8 +73,8 @@ export const defaults: Config = {
   quality: "best[height<=1080]/best",
   segmentSeconds: 2,
   bufferMinutes: 10,
-  clip: { preRollSeconds: 25, postRollSeconds: 10, layout: "auto", title: true },
-  subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 56 },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, layout: "auto", title: true, webcamZoom: 1.4 },
+  subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
     chat: {

@@ -149,9 +149,8 @@ export function captionPages(captions: Caption[], maxChars = 30): Page[] {
   });
 }
 
-// Captions sit low on the game in a dark box, readable over any picture and
-// clear of TikTok's buttons on the right. The moment's name stays for the
-// whole clip in big outlined capitals.
+// Captions go low on the game, centered, in white with a black outline.
+// The moment's name stays for the whole clip in big outlined capitals.
 export function captionsToAss(
   captions: Caption[],
   opts: {
@@ -173,7 +172,7 @@ export function captionsToAss(
       `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,${pos}${escapeAss(opts.title)}`,
     );
   }
-  const titleSize = Math.round(opts.fontSize * 1.6);
+  const titleSize = Math.round(opts.fontSize * 1.3);
   return [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -184,9 +183,11 @@ export function captionsToAss(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    // BorderStyle 3 draws a box behind the text; its "outline" is the padding.
-    `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H60000000,&H60000000,0,0,0,0,100,100,0,0,3,${Math.round(opts.fontSize / 4)},0,1,60,230,${Math.round(opts.height * 0.25)},1`,
-    `Style: Title,${opts.font},${titleSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,${Math.round(titleSize / 11)},${Math.round(titleSize / 25)},5,50,50,0,1`,
+    // Classic TikTok captions: white with a thick black outline, centered low
+    // on the game, above TikTok's own caption and buttons.
+    `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(opts.fontSize / 12))},${Math.max(1, Math.round(opts.fontSize / 28))},2,90,90,${Math.round(opts.height * 0.24)},1`,
+    // ASS colours are &HAABBGGRR: yellow title, as on stream-clip channels.
+    `Style: Title,${opts.font},${titleSize},&H0000E5FF,&H0000E5FF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,${Math.round(titleSize / 11)},${Math.round(titleSize / 25)},5,50,50,0,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

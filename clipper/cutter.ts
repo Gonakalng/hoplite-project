@@ -48,7 +48,7 @@ export async function cutClip(opts: {
         motion && findWebcamRectByMotion(motion, faces),
         findWebcamRect(pictures, faces, frames),
       );
-      layout = chooseLayout(faces, aspect, rect);
+      layout = chooseLayout(faces, aspect, rect, config.clip.webcamZoom);
     } catch (error) {
       log(`не удалось найти вебкамеру: ${(error as Error).message}`);
     }

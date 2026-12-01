@@ -6,14 +6,15 @@
     "preRollSeconds": 25,
     "postRollSeconds": 10,
     "layout": "auto",
-    "title": true
+    "title": true,
+    "webcamZoom": 1.4
   },
   "subtitles": {
     "enabled": true,
     "model": "small",
     "language": "ru",
     "font": "Russo One",
-    "fontSize": 56
+    "fontSize": 78
   },
   "detector": {
     "cooldownSeconds": 90,

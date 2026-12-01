@@ -83,7 +83,12 @@ export function webcamBox(faces: Box[], aspect: number, rect: WebcamRect | null)
   return box;
 }
 
-export function chooseLayout(faces: Box[], aspect: number, rect: WebcamRect | null = null): Layout {
+export function chooseLayout(
+  faces: Box[],
+  aspect: number,
+  rect: WebcamRect | null = null,
+  zoom = 1,
+): Layout {
   if (faces.length === 0) return { kind: "blur" };
   const face = faces.reduce((a, b) => (b.h > a.h ? b : a));
   const cx = faces.reduce((s, f) => s + f.x + f.w / 2, 0) / faces.length;
@@ -106,6 +111,24 @@ export function chooseLayout(faces: Box[], aspect: number, rect: WebcamRect | nu
   } else {
     const h = (box.w * aspect) / slotShape;
     cam = { x: box.x, y: clamp(cy - h * 0.42, box.y, box.y + box.h - h), w: box.w, h };
+  }
+
+  // Zoom in on the faces: a smaller crop centered on them, kept inside the
+  // webcam and never so tight that a face gets cut.
+  if (zoom > 1) {
+    const x1 = Math.min(...faces.map((f) => f.x));
+    const x2 = Math.max(...faces.map((f) => f.x + f.w));
+    const y1 = Math.min(...faces.map((f) => f.y));
+    const y2 = Math.max(...faces.map((f) => f.y + f.h));
+    const minW = Math.max((x2 - x1) * 1.6, ((y2 - y1) * 2.2 * OUT_W) / (aspect * camH));
+    const w = Math.max(cam.w / zoom, Math.min(cam.w, minW));
+    const h = (w * aspect * camH) / OUT_W;
+    cam = {
+      x: clamp(cx - w / 2, cam.x, cam.x + cam.w - w),
+      y: clamp(cy - h * 0.45, cam.y, cam.y + cam.h - h),
+      w,
+      h,
+    };
   }
 
   const gameW = Math.min(1, (OUT_W / (OUT_H - camH)) / aspect);
