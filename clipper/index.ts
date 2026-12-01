@@ -119,7 +119,8 @@ function startChannel(channel: ChannelConfig, config: Config, tools: Tools) {
       const end = Math.min(to, segments.at(-1)!.wallEnd);
       const stamp = new Date(trigger.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const file = path.join(clipsDir, `${name}_${stamp}.mp4`);
-      const { title } = await cutClip({ ffmpeg: tools.ffmpeg, segments, from: start, to: end, at: trigger.at, out: file, config, log });
+      const history = recorder.segments.filter((s) => s.session === last.session);
+      const { title } = await cutClip({ ffmpeg: tools.ffmpeg, segments, history, from: start, to: end, at: trigger.at, out: file, config, log });
       log(`клип готов: ${path.relative(root, file)} (${Math.round((end - start) / 1000)} с)`);
       appendFileSync(clipLog, JSON.stringify({ file, channel: channel.url, at: new Date(trigger.at).toISOString(), reason: trigger.reason, title }) + "\n");
       publisher({ file, channel, name, title }, log);

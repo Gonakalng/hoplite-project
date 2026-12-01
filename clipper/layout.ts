@@ -3,20 +3,23 @@ import type { Box, WebcamRect } from "./face.ts";
 export const OUT_W = 1080;
 export const OUT_H = 1920;
 // Webcam on top, game below, like most stream clips on TikTok and Shorts.
-export const CAM_H = 800;
-export const GAME_H = OUT_H - CAM_H;
+// The webcam panel's height follows the webcam's shape within these limits,
+// so the whole webcam fits instead of a zoomed-in piece of it.
+export const CAM_MIN_H = 640;
+export const CAM_MAX_H = 1000;
 
 // Fractions of the source frame.
 export type Rect = { x: number; y: number; w: number; h: number };
 
 export type Layout =
-  | { kind: "split"; cam: Rect; game: Rect }
+  | { kind: "split"; cam: Rect; camH: number; game: Rect }
   // The camera fills the stream (just chatting, IRL): crop 9:16 around the face.
   | { kind: "face"; crop: Rect }
   // No face found: whole frame over a blurred copy of itself.
   | { kind: "blur" };
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
+const even = (v: number) => 2 * Math.round(v / 2);
 
 // A crop of `w`x`h` centered on (cx, cy), shrunk to fit and kept inside the frame.
 function fit(cx: number, cy: number, w: number, h: number): Rect {
@@ -26,10 +29,13 @@ function fit(cx: number, cy: number, w: number, h: number): Rect {
   return { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h };
 }
 
-// `aspect` is the source frame's width / height. `rect` holds the webcam
-// overlay's borders where they were found.
-export function chooseLayout(faces: Box[], aspect: number, rect: WebcamRect | null = null): Layout {
-  if (faces.length === 0) return { kind: "blur" };
+// Webcam overlays are almost always 16:9; missing borders are filled in
+// from that, and a box far from it means an edge was misread.
+const WEBCAM_ASPECT = 16 / 9;
+
+// The webcam overlay as fractions of the frame, from the borders found and
+// the faces inside it. `aspect` is the frame's width / height.
+export function webcamBox(faces: Box[], aspect: number, rect: WebcamRect | null): Rect {
   const x1 = Math.min(...faces.map((f) => f.x));
   const y1 = Math.min(...faces.map((f) => f.y));
   const x2 = Math.max(...faces.map((f) => f.x + f.w));
@@ -38,34 +44,72 @@ export function chooseLayout(faces: Box[], aspect: number, rect: WebcamRect | nu
   const cy = (y1 + y2) / 2;
   const face = faces.reduce((a, b) => (b.h > a.h ? b : a));
 
+  let left = rect?.left ?? null;
+  let right = rect?.right ?? null;
+  let top = rect?.top ?? null;
+  let bottom = rect?.bottom ?? null;
+  // A "border" hugging the face is a chair, curtain or hair, not the
+  // overlay's edge; a webcam shows at least the shoulders.
+  if (left !== null && x1 - left < face.w * 1.4) left = null;
+  if (right !== null && right - x2 < face.w * 1.4) right = null;
+  if (top !== null && y1 - top < face.h * 0.6) top = null;
+  if (bottom !== null && bottom - y2 < face.h * 0.3) bottom = null;
+  // Webcams are a few faces wide and tall; anything bigger means the search
+  // ran into the frame edge or into the game.
+  if (left !== null && right !== null && right - left > face.w * 14) left = right = null;
+  if (top !== null && bottom !== null && bottom - top > face.h * 7) top = bottom = null;
+  if (left !== null && right !== null && top !== null && bottom !== null) {
+    const shape = ((right - left) * aspect) / (bottom - top);
+    if (shape > 2.6 || shape < 0.8) top = bottom = null;
+  }
+
+  // Without borders: room for a couple of shoulders' width either side.
+  const defaultW = Math.max(x2 - x1 + face.w * 5, face.w * 8);
+  let w =
+    left !== null && right !== null
+      ? right - left
+      : top !== null && bottom !== null
+        ? ((bottom - top) * WEBCAM_ASPECT) / aspect
+        : defaultW;
+  w = Math.max(w, x2 - x1 + face.w);
+  let h = top !== null && bottom !== null ? bottom - top : (w * aspect) / WEBCAM_ASPECT;
+  h = Math.max(h, y2 - y1 + face.h);
+  const x = left ?? (right !== null ? right - w : cx - w / 2);
+  // Faces sit a bit above the middle of a webcam picture.
+  const y = top ?? (bottom !== null ? bottom - h : cy - h * 0.42);
+  const box = { x: clamp(x, 0, 1), y: clamp(y, 0, 1), w, h };
+  box.w = Math.min(box.w, 1 - box.x);
+  box.h = Math.min(box.h, 1 - box.y);
+  return box;
+}
+
+export function chooseLayout(faces: Box[], aspect: number, rect: WebcamRect | null = null): Layout {
+  if (faces.length === 0) return { kind: "blur" };
+  const face = faces.reduce((a, b) => (b.h > a.h ? b : a));
+  const cx = faces.reduce((s, f) => s + f.x + f.w / 2, 0) / faces.length;
+  const cy = faces.reduce((s, f) => s + f.y + f.h / 2, 0) / faces.length;
+
   if (face.h > 0.22) {
     const w = (OUT_W / OUT_H) / aspect;
     return { kind: "face", crop: fit(cx, 0.5, w, 1) };
   }
 
-  // Where no border was found: wide enough for faces plus shoulders, tight
-  // enough to stay inside a typical webcam overlay instead of the game.
-  const halfW = Math.max((x2 - x1) / 2 + face.w * 0.9, face.w * 1.5);
-  const left = clamp(rect?.left ?? cx - halfW, 0, x1);
-  const right = clamp(rect?.right ?? cx + halfW, x2, 1);
-  const top = clamp(rect?.top ?? cy - face.h * 1.6, 0, y1);
-  const bottom = clamp(rect?.bottom ?? cy + face.h * 1.7, y2, 1);
-
-  // The largest TikTok-shaped crop inside the overlay, faces a bit above center.
-  const camAspect = OUT_W / CAM_H;
-  const regionW = right - left;
-  const regionH = bottom - top;
+  const box = webcamBox(faces, aspect, rect);
+  const boxShape = (box.w * aspect) / box.h;
+  const camH = even(clamp(OUT_W / boxShape, CAM_MIN_H, CAM_MAX_H));
+  const slotShape = OUT_W / camH;
   let cam: Rect;
-  if ((regionW * aspect) / regionH > camAspect) {
-    const w = (regionH * camAspect) / aspect;
-    cam = { x: clamp(cx - w / 2, left, right - w), y: top, w, h: regionH };
+  if (boxShape > slotShape) {
+    // Wider than the panel: trim the sides, keeping the faces in the middle.
+    const w = (box.h * slotShape) / aspect;
+    cam = { x: clamp(cx - w / 2, box.x, box.x + box.w - w), y: box.y, w, h: box.h };
   } else {
-    const h = (regionW * aspect) / camAspect;
-    cam = { x: left, y: clamp(cy - h * 0.42, top, bottom - h), w: regionW, h };
+    const h = (box.w * aspect) / slotShape;
+    cam = { x: box.x, y: clamp(cy - h * 0.42, box.y, box.y + box.h - h), w: box.w, h };
   }
 
-  const gameW = Math.min(1, (OUT_W / GAME_H) / aspect);
-  return { kind: "split", cam, game: { x: (1 - gameW) / 2, y: 0, w: gameW, h: 1 } };
+  const gameW = Math.min(1, (OUT_W / (OUT_H - camH)) / aspect);
+  return { kind: "split", cam, camH, game: { x: (1 - gameW) / 2, y: 0, w: gameW, h: 1 } };
 }
 
 const crop = (r: Rect) =>
@@ -78,8 +122,8 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
     case "split":
       return (
         "[0:v]split=2[c][g];" +
-        `[c]${crop(layout.cam)},scale=${OUT_W}:${CAM_H}:flags=lanczos,setsar=1[top];` +
-        `[g]${crop(layout.game)},scale=${OUT_W}:${GAME_H}:flags=lanczos,setsar=1[bottom];` +
+        `[c]${crop(layout.cam)},scale=${OUT_W}:${layout.camH}:flags=lanczos,setsar=1[top];` +
+        `[g]${crop(layout.game)},scale=${OUT_W}:${OUT_H - layout.camH}:flags=lanczos,setsar=1[bottom];` +
         `[top][bottom]vstack${subs}[v]`
       );
     case "face":
@@ -97,4 +141,4 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
 // Where the moment's name goes: on the seam between webcam and game, or just
 // above the picture in the other layouts.
 export const titleY = (layout: Layout) =>
-  layout.kind === "split" ? CAM_H : layout.kind === "blur" ? Math.round(OUT_H * 0.27) : Math.round(OUT_H * 0.18);
+  layout.kind === "split" ? layout.camH : layout.kind === "blur" ? Math.round(OUT_H * 0.27) : Math.round(OUT_H * 0.18);

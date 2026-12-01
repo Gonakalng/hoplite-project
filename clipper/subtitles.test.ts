@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
-import { captionsToAss, momentTitle } from "./subtitles.ts";
+import { captionPages, captionsToAss, momentTitle } from "./subtitles.ts";
 
 // Words spaced 300 ms apart, as Whisper returns them: leading space, punctuation attached.
 function speech(startMs: number, text: string): Caption[] {
@@ -31,6 +31,22 @@ test("long lines are cut with an ellipsis", () => {
 test("no title without speech near the moment", () => {
   assert.equal(momentTitle(speech(0, "Привет всем, как дела?"), 25000), null);
   assert.equal(momentTitle([], 25000), null);
+});
+
+test("caption pages follow phrases, not time buckets", () => {
+  const captions = [
+    ...speech(0, "Значок такой крутого випера, я хочу сделать за, кто знает."),
+    ...speech(5000, "Ну ладно."),
+  ];
+  const pages = captionPages(captions).map((p) => p.text);
+  assert.deepEqual(pages, ["Значок такой крутого випера,", "я хочу сделать за,", "кто знает.", "Ну ладно."]);
+  for (const p of pages) assert.ok(p.length <= 30);
+});
+
+test("a page stays until the next one, but not over a long pause", () => {
+  const pages = captionPages([...speech(0, "Раз два."), ...speech(1000, "Три."), ...speech(9000, "Четыре.")]);
+  assert.equal(pages[0].endMs, 1000);
+  assert.ok(pages[1].endMs < 2500);
 });
 
 test("ASS has the title for the whole clip and boxed captions", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CAM_H, chooseLayout, OUT_W } from "./layout.ts";
+import { CAM_MAX_H, CAM_MIN_H, chooseLayout, OUT_W } from "./layout.ts";
 
 const face = (x: number, y: number, w = 0.03, h = 0.06) => ({ x, y, w, h, score: 1 });
 const aspect = 16 / 9;
@@ -9,24 +9,51 @@ test("no face: blurred full frame", () => {
   assert.equal(chooseLayout([], aspect).kind, "blur");
 });
 
-test("small webcam face: split, crop inside the frame and TikTok-shaped", () => {
+test("small webcam face: split, crop inside the frame and shaped like the panel", () => {
   for (const f of [face(0.9, 0.4), face(0.0, 0.0), face(0.97, 0.93), face(0.5, 0.5)]) {
     const layout = chooseLayout([f], aspect);
     assert.equal(layout.kind, "split");
     if (layout.kind !== "split") continue;
-    const { cam } = layout;
+    const { cam, camH } = layout;
+    assert.ok(camH >= CAM_MIN_H && camH <= CAM_MAX_H);
     assert.ok(cam.x >= 0 && cam.y >= 0 && cam.x + cam.w <= 1.0001 && cam.y + cam.h <= 1.0001, JSON.stringify(cam));
-    assert.ok(Math.abs((cam.w * aspect) / cam.h - OUT_W / CAM_H) < 0.01);
+    assert.ok(Math.abs((cam.w * aspect) / cam.h - OUT_W / camH) < 0.01);
     assert.ok(cam.x <= f.x && cam.x + cam.w >= f.x + f.w, "face is inside the crop");
   }
 });
 
-test("webcam borders limit the crop", () => {
-  const layout = chooseLayout([face(0.9, 0.4)], aspect, { left: 0.85, right: 0.99, top: 0.33, bottom: 0.55 });
+test("without borders the crop shows the room, not just the face", () => {
+  const f = face(0.5, 0.5);
+  const layout = chooseLayout([f], aspect);
+  assert.ok(layout.kind === "split" && layout.cam.w >= f.w * 5, JSON.stringify(layout));
+});
+
+test("a wide webcam (strogo) is shown almost whole in a short panel", () => {
+  // Measured on stream: overlay 1027..1272 x 250..365 on a 1280x720 frame.
+  const rect = { left: 1027 / 1280, right: 1272 / 1280, top: 250 / 720, bottom: 365 / 720 };
+  const layout = chooseLayout([face(0.9085, 0.411, 0.0226, 0.0403)], aspect, rect);
   assert.equal(layout.kind, "split");
   if (layout.kind !== "split") return;
-  assert.ok(layout.cam.x >= 0.85 && layout.cam.x + layout.cam.w <= 0.9901);
-  assert.ok(layout.cam.y >= 0.33 && layout.cam.y + layout.cam.h <= 0.5501);
+  assert.equal(layout.camH, CAM_MIN_H);
+  assert.ok(layout.cam.x >= rect.left && layout.cam.x + layout.cam.w <= rect.right + 1e-6);
+  assert.ok(Math.abs(layout.cam.h - (rect.bottom - rect.top)) < 1e-6, "full webcam height");
+  assert.ok(layout.cam.w / (rect.right - rect.left) > 0.75, "most of the width");
+});
+
+test("a 16:9 webcam fills the panel without trimming", () => {
+  const rect = { left: 0.75, right: 0.99, top: 0.6, bottom: 0.6 + 0.24 };
+  const layout = chooseLayout([face(0.85, 0.65, 0.03, 0.06)], aspect, rect);
+  assert.ok(layout.kind === "split");
+  if (layout.kind !== "split") return;
+  assert.equal(layout.camH, 608 < CAM_MIN_H ? CAM_MIN_H : 608);
+});
+
+test("a misread border is replaced by a 16:9 guess", () => {
+  const rect = { left: 0.8, right: 0.99, top: 0.39, bottom: 0.42 };
+  const layout = chooseLayout([face(0.9, 0.395, 0.02, 0.02)], aspect, rect);
+  assert.ok(layout.kind === "split");
+  if (layout.kind !== "split") return;
+  assert.ok(layout.cam.h > 0.1, JSON.stringify(layout.cam));
 });
 
 test("camera on the whole screen: 9:16 crop around the face", () => {

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { createTikTokStyleCaptions, type Caption } from "@remotion/captions";
+import type { Caption } from "@remotion/captions";
 import {
   downloadWhisperModel,
   installWhisperCpp,
@@ -120,6 +120,35 @@ export function momentTitle(captions: Caption[], atMs: number, maxWords = 7) {
   return (cut ? `${text}...` : text).toUpperCase();
 }
 
+type Page = { text: string; startMs: number; endMs: number };
+
+// Caption pages that read like phrases: a page ends at the end of a sentence,
+// at a pause, after a comma once it has a few words, or when it would no
+// longer fit on one line.
+export function captionPages(captions: Caption[], maxChars = 30): Page[] {
+  const pages: { words: Caption[] }[] = [];
+  let words: Caption[] = [];
+  const flush = () => {
+    if (words.length) pages.push({ words });
+    words = [];
+  };
+  for (const word of captions) {
+    const text = word.text.trim();
+    if (!text) continue;
+    const length = words.reduce((n, w) => n + w.text.trim().length + 1, 0);
+    if (words.length && (word.startMs - words.at(-1)!.endMs > 700 || length + text.length > maxChars)) flush();
+    words.push(word);
+    if (/[.!?…]["»]?$/.test(text) || (/[,;:—]$/.test(text) && words.length >= 3)) flush();
+  }
+  flush();
+  return pages.map(({ words }, i) => {
+    const next = pages[i + 1]?.words[0].startMs ?? Infinity;
+    const startMs = words[0].startMs;
+    const endMs = Math.min(next, Math.max(words.at(-1)!.endMs + 600, startMs + 900));
+    return { text: words.map((w) => w.text.trim()).join(" "), startMs, endMs };
+  });
+}
+
 // Captions sit low on the game in a dark box, readable over any picture and
 // clear of TikTok's buttons on the right. The moment's name stays for the
 // whole clip in big outlined capitals.
@@ -134,15 +163,10 @@ export function captionsToAss(
     titleY: number;
   },
 ) {
-  const { pages } = createTikTokStyleCaptions({
-    captions,
-    combineTokensWithinMilliseconds: 1600,
-  });
-  const lines = pages.map((page, i) => {
-    const next = pages[i + 1]?.startMs ?? Infinity;
-    const end = Math.min(page.startMs + Math.max(page.durationMs, 900), next);
-    return `Dialogue: 0,${assTime(page.startMs)},${assTime(end)},Caption,,0,0,0,,${escapeAss(page.text.trim())}`;
-  });
+  const lines = captionPages(captions).map(
+    (page) =>
+      `Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${escapeAss(page.text)}`,
+  );
   if (opts.title) {
     const pos = `{\\an5\\pos(${OUT_W / 2},${opts.titleY})}`;
     lines.unshift(

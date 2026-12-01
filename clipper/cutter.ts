@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "./config.ts";
-import { facesInClip, findWebcamFaces, findWebcamRect } from "./face.ts";
+import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
 import { chooseLayout, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
 import { captionsToAss, fontsDir, momentTitle, transcribeClip, writeAss } from "./subtitles.ts";
@@ -19,6 +19,8 @@ const queued = <T>(task: () => Promise<T>) => {
 export async function cutClip(opts: {
   ffmpeg: string;
   segments: Segment[];
+  // Everything recorded in this session, to tell the still webcam from the game.
+  history: Segment[];
   from: number;
   to: number;
   // When the moment happened (wall clock), for picking its name.
@@ -41,7 +43,12 @@ export async function cutClip(opts: {
     try {
       const { frames, aspect, pictures } = await facesInClip({ ffmpeg: opts.ffmpeg, cwd, input, offset, duration });
       const faces = findWebcamFaces(frames);
-      layout = chooseLayout(faces, aspect, findWebcamRect(pictures, faces));
+      const motion = faces.length ? await motionMap(opts.ffmpeg, opts.history.map((s) => s.file)) : null;
+      const rect = mergeRects(
+        motion && findWebcamRectByMotion(motion, faces),
+        findWebcamRect(pictures, faces, frames),
+      );
+      layout = chooseLayout(faces, aspect, rect);
     } catch (error) {
       log(`не удалось найти вебкамеру: ${(error as Error).message}`);
     }
