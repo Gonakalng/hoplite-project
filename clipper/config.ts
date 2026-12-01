@@ -25,6 +25,8 @@ export type Config = {
     // "auto": webcam on top and game below when a webcam is found;
     // "blur": always the whole frame over a blurred background.
     layout: "auto" | "blur";
+    // Name of the moment between webcam and game, taken from what was said.
+    title: boolean;
   };
   subtitles: {
     enabled: boolean;
@@ -69,8 +71,8 @@ export const defaults: Config = {
   quality: "best[height<=1080]/best",
   segmentSeconds: 2,
   bufferMinutes: 10,
-  clip: { preRollSeconds: 25, postRollSeconds: 10, layout: "auto" },
-  subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 110 },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, layout: "auto", title: true },
+  subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 56 },
   detector: {
     cooldownSeconds: 90,
     chat: {
@@ -89,8 +91,8 @@ export const defaults: Config = {
       enabled: false,
       privacy: "private",
       maxPerHour: 4,
-      title: "{channel}: момент со стрима #shorts",
-      description: "Клип со стрима {url}",
+      title: "{title} #shorts",
+      description: "Стрим: {url}\n{channel}",
       tags: ["shorts", "stream"],
     },
   },

@@ -2,9 +2,9 @@ import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect } from "./face.ts";
-import { captionY, chooseLayout, type Layout, layoutFilter, OUT_H } from "./layout.ts";
+import { chooseLayout, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
-import { captionsToAss, fontsDir, transcribeClip, writeAss } from "./subtitles.ts";
+import { captionsToAss, fontsDir, momentTitle, transcribeClip, writeAss } from "./subtitles.ts";
 import { run } from "./tools.ts";
 
 // Transcription is CPU-heavy; with several channels clipping at once, running
@@ -21,6 +21,8 @@ export async function cutClip(opts: {
   segments: Segment[];
   from: number;
   to: number;
+  // When the moment happened (wall clock), for picking its name.
+  at: number;
   out: string;
   config: Config;
   log: (msg: string) => void;
@@ -53,25 +55,33 @@ export async function cutClip(opts: {
   );
 
   let subtitles: string | null = null;
-  if (config.subtitles.enabled) {
+  let title: string | null = null;
+  if (config.subtitles.enabled || config.clip.title) {
     const wav = `${base}.wav`;
     try {
       await run(opts.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-ss", offset.toFixed(2), "-t", duration.toFixed(2), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { cwd });
       const started = Date.now();
       const captions = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles));
-      log(`субтитры: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
-      if (captions.length > 0) {
+      log(`речь распознана: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
+      if (config.clip.title) {
+        title = momentTitle(captions, opts.at - opts.from);
+        log(title ? `название: ${title}` : "в момент никто не говорил, клип без названия");
+      }
+      const shown = config.subtitles.enabled ? captions : [];
+      if (shown.length > 0 || title) {
         mkdirSync(path.join(cwd, "fonts"), { recursive: true });
         for (const font of readdirSync(fontsDir)) {
           if (/\.(ttf|otf)$/i.test(font)) copyFileSync(path.join(fontsDir, font), path.join(cwd, "fonts", font));
         }
         await writeAss(
           path.join(cwd, `${base}.ass`),
-          captionsToAss(captions, {
-            y: captionY(layout),
+          captionsToAss(shown, {
             font: config.subtitles.font,
             fontSize: config.subtitles.fontSize,
             height: OUT_H,
+            durationMs: duration * 1000,
+            title,
+            titleY: titleY(layout),
           }),
         );
         subtitles = `ass=${base}.ass:fontsdir=fonts`;
@@ -105,5 +115,5 @@ export async function cutClip(opts: {
   } finally {
     rmSync(path.join(cwd, `${base}.ass`), { force: true });
   }
-  return layout;
+  return { layout, title };
 }

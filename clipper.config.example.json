@@ -5,14 +5,15 @@
   "clip": {
     "preRollSeconds": 25,
     "postRollSeconds": 10,
-    "layout": "auto"
+    "layout": "auto",
+    "title": true
   },
   "subtitles": {
     "enabled": true,
     "model": "small",
     "language": "ru",
     "font": "Russo One",
-    "fontSize": 110
+    "fontSize": 56
   },
   "detector": {
     "cooldownSeconds": 90,
@@ -33,8 +34,8 @@
       "enabled": false,
       "privacy": "private",
       "maxPerHour": 4,
-      "title": "{channel}: момент со стрима #shorts",
-      "description": "Клип со стрима {url}",
+      "title": "{title} #shorts",
+      "description": "Стрим: {url}\n{channel}",
       "tags": ["shorts", "stream"]
     }
   }

@@ -94,5 +94,7 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
   }
 }
 
-// Where captions go: on the seam in the split layout, lower third otherwise.
-export const captionY = (layout: Layout) => (layout.kind === "split" ? CAM_H : Math.round(OUT_H * 0.68));
+// Where the moment's name goes: on the seam between webcam and game, or just
+// above the picture in the other layouts.
+export const titleY = (layout: Layout) =>
+  layout.kind === "split" ? CAM_H : layout.kind === "blur" ? Math.round(OUT_H * 0.27) : Math.round(OUT_H * 0.18);

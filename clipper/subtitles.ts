@@ -74,23 +74,82 @@ const assTime = (ms: number) => {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
 };
 
-// TikTok-style captions: a few words at a time, big white capitals with a
-// thick black outline, popping in at the seam between webcam and game.
+type Sentence = { text: string; startMs: number; endMs: number };
+
+function sentences(captions: Caption[]): Sentence[] {
+  const result: Sentence[] = [];
+  let words: Caption[] = [];
+  const flush = () => {
+    if (words.length === 0) return;
+    result.push({
+      text: words.map((w) => w.text).join("").trim(),
+      startMs: words[0].startMs,
+      endMs: words.at(-1)!.endMs,
+    });
+    words = [];
+  };
+  for (const word of captions) {
+    // A long pause also ends a phrase: streamers rarely speak in full stops.
+    if (words.length && word.startMs - words.at(-1)!.endMs > 1200) flush();
+    words.push(word);
+    if (/[.!?…]["»]?\s*$/.test(word.text)) flush();
+  }
+  flush();
+  return result;
+}
+
+// The clip's name: what the streamer said right at the moment, as stream-clip
+// channels do. `atMs` is the moment's time within the clip.
+export function momentTitle(captions: Caption[], atMs: number, maxWords = 7) {
+  let best: { s: Sentence; score: number } | null = null;
+  for (const s of sentences(captions)) {
+    const words = s.text.split(/\s+/).length;
+    if (words < 2) continue;
+    // Chat and loudness react a few seconds after the line that caused them.
+    const distance = s.endMs <= atMs ? (atMs - s.endMs) / 1000 : ((s.startMs - atMs) / 1000) * 2;
+    if (distance > 12 || s.startMs > atMs + 4000) continue;
+    let score = -Math.max(0, distance);
+    if (words >= 3 && words <= 10) score += 3;
+    if (/[!?]/.test(s.text)) score += 2;
+    if (!best || score > best.score) best = { s, score };
+  }
+  if (!best) return null;
+  const words = best.s.text.split(/\s+/);
+  const cut = words.length > maxWords;
+  const text = words.slice(0, maxWords).join(" ").replace(/[.,;:—-]+$/, "");
+  return (cut ? `${text}...` : text).toUpperCase();
+}
+
+// Captions sit low on the game in a dark box, readable over any picture and
+// clear of TikTok's buttons on the right. The moment's name stays for the
+// whole clip in big outlined capitals.
 export function captionsToAss(
   captions: Caption[],
-  opts: { y: number; font: string; fontSize: number; height: number },
+  opts: {
+    font: string;
+    fontSize: number;
+    height: number;
+    durationMs: number;
+    title: string | null;
+    titleY: number;
+  },
 ) {
   const { pages } = createTikTokStyleCaptions({
     captions,
-    combineTokensWithinMilliseconds: 1300,
+    combineTokensWithinMilliseconds: 1600,
   });
   const lines = pages.map((page, i) => {
     const next = pages[i + 1]?.startMs ?? Infinity;
-    const end = Math.min(page.startMs + Math.max(page.durationMs, 700), next);
-    const text = escapeAss(page.text.trim().toUpperCase());
-    const pop = `{\\pos(${OUT_W / 2},${opts.y})\\fscx80\\fscy80\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}`;
-    return `Dialogue: 0,${assTime(page.startMs)},${assTime(end)},Caption,,0,0,0,,${pop}${text}`;
+    const end = Math.min(page.startMs + Math.max(page.durationMs, 900), next);
+    return `Dialogue: 0,${assTime(page.startMs)},${assTime(end)},Caption,,0,0,0,,${escapeAss(page.text.trim())}`;
   });
+  if (opts.title) {
+    const pos = `{\\an5\\pos(${OUT_W / 2},${opts.titleY})}`;
+    lines.unshift(
+      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,${pos}${escapeAss(opts.title)}`,
+    );
+  }
+  const titleSize = Math.round(opts.fontSize * 1.6);
   return [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -101,7 +160,9 @@ export function captionsToAss(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.round(opts.fontSize / 13)},${Math.round(opts.fontSize / 30)},5,70,70,0,1`,
+    // BorderStyle 3 draws a box behind the text; its "outline" is the padding.
+    `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H60000000,&H60000000,0,0,0,0,100,100,0,0,3,${Math.round(opts.fontSize / 4)},0,1,60,230,${Math.round(opts.height * 0.25)},1`,
+    `Style: Title,${opts.font},${titleSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,${Math.round(titleSize / 11)},${Math.round(titleSize / 25)},5,50,50,0,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

@@ -25,7 +25,7 @@ const logger = (name: string) => (msg: string) => console.log(`${time()} [${name
 
 const config = loadConfig();
 const tools = await ensureTools();
-if (config.subtitles.enabled) await ensureWhisper(config.subtitles.model);
+if (config.subtitles.enabled || config.clip.title) await ensureWhisper(config.subtitles.model);
 const controller = new AbortController();
 const { signal } = controller;
 
@@ -43,7 +43,7 @@ const publisher = (() => {
   if (opts.enabled && !enabled) {
     console.log("Публикация на YouTube включена, но нет ключей: запустите pnpm clipper:youtube-login");
   }
-  return (clip: { file: string; channel: ChannelConfig; name: string }, log: (m: string) => void) => {
+  return (clip: { file: string; channel: ChannelConfig; name: string; title: string | null }, log: (m: string) => void) => {
     if (!enabled) return;
     queue = queue.then(async () => {
       const hourAgo = Date.now() - 3_600_000;
@@ -52,7 +52,11 @@ const publisher = (() => {
         log(`лимит ${opts.maxPerHour} видео в час, этот клип не публикую`);
         return;
       }
-      const fill = (s: string) => s.replaceAll("{channel}", clip.name).replaceAll("{url}", clip.channel.url);
+      const fill = (s: string) =>
+        s
+          .replaceAll("{title}", clip.title ?? `${clip.name}: момент со стрима`)
+          .replaceAll("{channel}", clip.name)
+          .replaceAll("{url}", clip.channel.url);
       try {
         const id = await uploadToYoutube(clip.file, {
           title: fill(opts.title),
@@ -115,10 +119,10 @@ function startChannel(channel: ChannelConfig, config: Config, tools: Tools) {
       const end = Math.min(to, segments.at(-1)!.wallEnd);
       const stamp = new Date(trigger.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const file = path.join(clipsDir, `${name}_${stamp}.mp4`);
-      await cutClip({ ffmpeg: tools.ffmpeg, segments, from: start, to: end, out: file, config, log });
+      const { title } = await cutClip({ ffmpeg: tools.ffmpeg, segments, from: start, to: end, at: trigger.at, out: file, config, log });
       log(`клип готов: ${path.relative(root, file)} (${Math.round((end - start) / 1000)} с)`);
-      appendFileSync(clipLog, JSON.stringify({ file, channel: channel.url, at: new Date(trigger.at).toISOString(), reason: trigger.reason }) + "\n");
-      publisher({ file, channel, name }, log);
+      appendFileSync(clipLog, JSON.stringify({ file, channel: channel.url, at: new Date(trigger.at).toISOString(), reason: trigger.reason, title }) + "\n");
+      publisher({ file, channel, name, title }, log);
     } catch (error) {
       log(`не удалось вырезать клип: ${(error as Error).message}`);
     } finally {
