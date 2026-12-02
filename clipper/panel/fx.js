@@ -19,9 +19,96 @@ function fxLayer() {
 const EMOJI = ["🎉", "✂️", "✨", "🔥", "⭐", "🎬", "💙", "🚀"];
 const COLORS = ["#4a9dff", "#22d3ee", "#ffd60a", "#ff4d6d", "#34e0a1", "#b388ff", "#ff7a45"];
 
-// Pieces fly out in a fan, hang for a moment and fall back down.
-export function burst(x, y, { count = 36, emojis = EMOJI, spread = 1 } = {}) {
+const PALETTES = {
+  neon: { colors: ["#ff2fb9", "#19f0ff", "#8a3dff", "#ffe14d", "#3dffb5"], emojis: ["✨", "⚡", "💜", "🌆", "⭐", "🎬", "🚀", "💿"] },
+  light: { colors: ["#7c8cff", "#ff8fc7", "#ffc766", "#5fd6b0", "#b69cff", "#6fc8ff"], emojis: ["🎉", "✂️", "✨", "🌸", "⭐", "🎬", "💜", "🍀"] },
+};
+
+export const currentTheme = () => document.documentElement.dataset.theme || "blue";
+
+// Manga: black-and-white ink instead of confetti ------------------------------
+
+const SFX_WORDS = ["ドン!", "バン!", "ZAP!", "БАХ!", "ズバッ!", "ЩЁЛК!", "ДЗЫНЬ!", "КЛИП!", "ゴゴゴ", "ПАФ!"];
+const INK_GLYPHS = ["★", "✦", "✧", "✶", "✺", "✦", "☆"];
+
+function inkPiece(host, className, x, y) {
+  const piece = document.createElement("span");
+  piece.className = className;
+  piece.style.left = `${x}px`;
+  piece.style.top = `${y}px`;
+  host.append(piece);
+  return piece;
+}
+
+// A tilted comic sound effect that pops in on a black starburst.
+export function sfx(x, y, { text = pick(SFX_WORDS), size = 1 } = {}) {
   if (reduceQuery.matches) return;
+  const piece = inkPiece(fxLayer(), "sfx", x, y);
+  piece.textContent = text;
+  piece.style.fontSize = `${Math.round(34 * size)}px`;
+  const tilt = rand(-16, 16);
+  const animation = piece.animate(
+    [
+      { transform: `translate(-50%,-50%) rotate(${tilt - 25}deg) scale(0.1)`, opacity: 0 },
+      { transform: `translate(-50%,-50%) rotate(${tilt}deg) scale(1.35)`, opacity: 1, offset: 0.18 },
+      { transform: `translate(-50%,-54%) rotate(${tilt + 2}deg) scale(1)`, opacity: 1, offset: 0.3 },
+      { transform: `translate(-50%,-62%) rotate(${tilt - 2}deg) scale(1.05)`, opacity: 1, offset: 0.75 },
+      { transform: `translate(-50%,-80%) rotate(${tilt}deg) scale(0.9)`, opacity: 0 },
+    ],
+    { duration: 950 + size * 250, easing: "ease-out" },
+  );
+  animation.onfinish = () => piece.remove();
+}
+
+function inkBurst(x, y, count) {
+  const host = fxLayer();
+  const big = count >= 40;
+  if (count >= 20) {
+    const lines = inkPiece(host, "ink-lines", x, y);
+    const flash = lines.animate(
+      [
+        { transform: "translate(-50%,-50%) scale(0.15) rotate(0deg)", opacity: 1 },
+        { transform: "translate(-50%,-50%) scale(1) rotate(6deg)", opacity: 0.9, offset: 0.35 },
+        { transform: "translate(-50%,-50%) scale(1.15) rotate(10deg)", opacity: 0 },
+      ],
+      { duration: big ? 800 : 560, easing: "cubic-bezier(.2,.8,.3,1)" },
+    );
+    flash.onfinish = () => lines.remove();
+    sfx(x, y - 20, { size: big ? 2.4 : 1.2 });
+  }
+  const pieces = Math.min(count, 30);
+  for (let i = 0; i < pieces; i++) {
+    const drop = Math.random() < 0.25;
+    const piece = inkPiece(host, drop ? "ink-drop" : "ink-star", x, y);
+    if (!drop) {
+      piece.textContent = pick(INK_GLYPHS);
+      piece.style.fontSize = `${rand(14, big ? 40 : 30)}px`;
+    }
+    const angle = rand(-Math.PI * 1.0, 0);
+    const dist = rand(90, 330);
+    const dx = Math.cos(angle) * dist;
+    const dy = Math.sin(angle) * dist;
+    const spin = rand(-300, 300);
+    const animation = piece.animate(
+      [
+        { transform: "translate(-50%,-50%) scale(0.2) rotate(0deg)", opacity: 1 },
+        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(1) rotate(${spin / 2}deg)`, opacity: 1, offset: 0.4 },
+        { transform: `translate(calc(-50% + ${dx * 1.1}px), calc(-50% + ${dy + rand(160, 300)}px)) scale(0.7) rotate(${spin}deg)`, opacity: 0 },
+      ],
+      { duration: rand(900, 1500), easing: "cubic-bezier(.22,.7,.3,1)", delay: rand(0, 100) },
+    );
+    animation.onfinish = () => piece.remove();
+  }
+}
+
+// Pieces fly out in a fan, hang for a moment and fall back down.
+export function burst(x, y, { count = 36, emojis, spread = 1 } = {}) {
+  if (reduceQuery.matches) return;
+  const theme = currentTheme();
+  if (theme === "manga") return inkBurst(x, y, count);
+  const palette = PALETTES[theme];
+  const colors = palette?.colors ?? COLORS;
+  emojis = emojis ?? palette?.emojis ?? EMOJI;
   const host = fxLayer();
   for (let i = 0; i < count; i++) {
     const piece = document.createElement("span");
@@ -32,7 +119,7 @@ export function burst(x, y, { count = 36, emojis = EMOJI, spread = 1 } = {}) {
       piece.style.fontSize = `${rand(15, 28)}px`;
     } else {
       const size = rand(6, 11);
-      piece.style.cssText = `width:${size}px;height:${size * rand(0.5, 1.4)}px;background:${pick(COLORS)};border-radius:${Math.random() < 0.3 ? "50%" : "2px"}`;
+      piece.style.cssText = `width:${size}px;height:${size * rand(0.5, 1.4)}px;background:${pick(colors)};border-radius:${Math.random() < 0.3 ? "50%" : "2px"}`;
     }
     piece.style.left = `${x}px`;
     piece.style.top = `${y}px`;
@@ -59,16 +146,28 @@ export function burstAt(element, options) {
   burst(rect.left + rect.width / 2, rect.top + rect.height / 2, options);
 }
 
-// Slow emoji drifting up behind the page.
+// Slow emoji drifting up behind the page; ink doodles and sparks in other themes.
+const FLOATERS = {
+  blue: ["✂️", "🎬", "✨", "🔥", "💙", "🎮", "📹", "⭐", "🎉", "💬"],
+  light: ["✂️", "🎬", "✨", "🌸", "💜", "🎮", "📹", "⭐", "☁️", "💬"],
+  neon: ["✦", "◆", "▲", "✧", "●", "✶", "◇", "⚡"],
+  manga: ["✦", "★", "✧", "✶", "☆", "💧", "♪", "〰", "✺", "✕"],
+};
+
 export function floaters(host) {
-  const symbols = ["✂️", "🎬", "✨", "🔥", "💙", "🎮", "📹", "⭐", "🎉", "💬"];
-  for (let i = 0; i < 14; i++) {
-    const node = document.createElement("span");
-    node.className = "floater";
-    node.textContent = symbols[i % symbols.length];
-    node.style.cssText = `left:${rand(2, 96)}%;font-size:${rand(16, 34)}px;animation-duration:${rand(18, 34)}s,${rand(3, 6)}s;animation-delay:${-rand(0, 30)}s,${-rand(0, 5)}s`;
-    host.append(node);
-  }
+  const fill = () => {
+    host.querySelectorAll(".floater").forEach((node) => node.remove());
+    const symbols = FLOATERS[currentTheme()] ?? FLOATERS.blue;
+    for (let i = 0; i < 14; i++) {
+      const node = document.createElement("span");
+      node.className = "floater";
+      node.textContent = symbols[i % symbols.length];
+      node.style.cssText = `left:${rand(2, 96)}%;font-size:${rand(16, 34)}px;animation-duration:${rand(18, 34)}s,${rand(3, 6)}s;animation-delay:${-rand(0, 30)}s,${-rand(0, 5)}s`;
+      host.append(node);
+    }
+  };
+  fill();
+  document.addEventListener("themechange", fill);
 }
 
 // Mascot -------------------------------------------------------------------
@@ -139,6 +238,10 @@ export function setupTabIndicator() {
     requestAnimationFrame(() => indicator.classList.add("ready"));
   };
   new ResizeObserver(place).observe(nav);
+  document.addEventListener("themechange", () => {
+    place();
+    setTimeout(place, 150);
+  });
   document.fonts?.ready.then(place);
   return place;
 }
@@ -147,6 +250,7 @@ export function setupTabIndicator() {
 
 export function setupPointerFx() {
   let frame = 0;
+  let lastSfx = 0;
   document.addEventListener(
     "pointermove",
     (event) => {
@@ -181,6 +285,10 @@ export function setupPointerFx() {
   document.addEventListener("pointerdown", (event) => {
     const button = event.target.closest?.(".primary, .ghost, .tg-btn");
     if (!button || button.disabled || reduceQuery.matches) return;
+    if (currentTheme() === "manga" && !button.matches(".theme-btn") && event.timeStamp - lastSfx > 250) {
+      lastSfx = event.timeStamp;
+      sfx(event.clientX, event.clientY - 14, { size: 0.7 });
+    }
     const rect = button.getBoundingClientRect();
     const size = Math.max(rect.width, rect.height) * 2;
     const ripple = document.createElement("span");
