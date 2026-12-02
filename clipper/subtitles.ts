@@ -39,6 +39,8 @@ const HALLUCINATIONS = [
   /подпис(ыв|)айтесь/i,
   /редактор/i,
   /корректор/i,
+  // Sound descriptions rather than speech: "(ЗВУК ЗВУКА)", "[музыка]".
+  /^\s*[[(*][^\])*]*[\])*]?(\s*[[(*][^\])*]*[\])*]?)*\s*$/,
 ];
 
 export async function transcribeClip(wav: string, opts: Config["subtitles"]) {

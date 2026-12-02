@@ -33,11 +33,15 @@ const ENCODE = [
 
 const silence = (seconds: number) => ["-f", "lavfi", "-t", seconds.toFixed(2), "-i", "anullsrc=r=48000:cl=stereo"];
 
-// A quick push-in on the frame between `from` and `to` seconds.
-const punch = (on: boolean, from: number, to: number) =>
+// A quick push-in on the frame between `from` and `to` seconds, from `input`
+// to `output` labels. A zoomed copy is laid over the frame for that stretch:
+// zoompan does the same but balloons to gigabytes after a seek.
+const punch = (on: boolean, input: string, output: string, from: number, to: number) =>
   on
-    ? `,zoompan=z='if(between(it,${from.toFixed(2)},${to.toFixed(2)}),1.12,1)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${OUT_W}x${OUT_H}:fps=30`
-    : "";
+    ? `${input}split[pa${output}][pb${output}];` +
+      `[pb${output}]scale=${Math.round((OUT_W * 1.12) / 2) * 2}:${Math.round((OUT_H * 1.12) / 2) * 2},crop=${OUT_W}:${OUT_H}[pz${output}];` +
+      `[pa${output}][pz${output}]overlay=enable='between(t,${from.toFixed(2)},${to.toFixed(2)})'[${output}]`
+    : `${input}null[${output}]`;
 
 export async function finishClip(opts: {
   ffmpeg: string;
@@ -106,7 +110,9 @@ export async function finishClip(opts: {
           "-ss", h0.toFixed(2), "-t", len.toFixed(2), "-i", opts.body,
           ...(info.audio ? [] : silence(len)),
           "-filter_complex",
-          `[0:v]setpts=PTS-STARTPTS${punch(opts.punch, peakAt - h0 - 0.3, len)},${VF},${fade}:color=white[v];` +
+          `[0:v]setpts=PTS-STARTPTS,${VF}[h0];` +
+            `${punch(opts.punch, "[h0]", "h1", peakAt - h0 - 0.3, len)};` +
+            `[h1]${fade}:color=white[v];` +
             `[${info.audio ? 0 : 1}:a]asetpts=PTS-STARTPTS,${AF},a${fade}[a]`,
           "-map", "[v]", "-map", "[a]",
         ],
@@ -137,7 +143,8 @@ export async function finishClip(opts: {
         ...(info.audio ? [] : silence(bodyLen)),
         "-filter_complex",
         `${chains.join(";")};${joined}` +
-          `${jv}null${punch(opts.punch, peak - 0.3, peak + 1.6)},${VF}${useHook ? ",fade=t=in:st=0:d=0.25:color=white" : ""}[v];` +
+          `${jv}${VF}[m0];${punch(opts.punch, "[m0]", "m1", peak - 0.3, peak + 1.6)};` +
+          `[m1]${useHook ? "fade=t=in:st=0:d=0.25:color=white" : "null"}[v];` +
           `${ja}anull${useHook ? ",afade=t=in:st=0:d=0.15" : ""}[a]`,
         "-map", "[v]", "-map", "[a]",
       ],
