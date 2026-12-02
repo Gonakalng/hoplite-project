@@ -41,7 +41,19 @@ export class HighlightDetector {
   // Last measured values, for the panel.
   stats = { chat: 0, chatUsual: 0, loudness: NaN, loudnessUsual: NaN };
 
+  // What chat said and how loud the stream was, for editing and naming
+  // clips. Kept a little longer than the recording buffer can reach.
+  readonly chatLog: { at: number; text: string }[] = [];
+  readonly loudLog: { at: number; db: number }[] = [];
+  private static readonly KEEP_MS = 65 * 60_000;
+
+  private prune<T extends { at: number }>(log: T[], now: number) {
+    while (log.length && log[0].at < now - HighlightDetector.KEEP_MS) log.shift();
+  }
+
   addChatMessage(text: string, at: number) {
+    this.chatLog.push({ at, text: text.slice(0, 200) });
+    this.prune(this.chatLog, at);
     const lower = text.toLowerCase();
     // A message with a reaction keyword counts double.
     const weight = this.keywords.some((k) => lower.includes(k)) ? 2 : 1;
@@ -87,6 +99,10 @@ export class HighlightDetector {
   // Mean loudness of one finished segment, in dB.
   addLoudness(meanDb: number, at: number): Trigger | null {
     const { audio } = this.opts;
+    if (Number.isFinite(meanDb)) {
+      this.loudLog.push({ at, db: meanDb });
+      this.prune(this.loudLog, at);
+    }
     if (!audio.enabled || !Number.isFinite(meanDb)) return null;
     const needed = Math.max(3, Math.round(audio.baselineSeconds / this.segmentSeconds));
     // Median, so a few silent or very loud segments don't skew "normal".

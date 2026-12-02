@@ -74,9 +74,9 @@ const assTime = (ms: number) => {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
 };
 
-type Sentence = { text: string; startMs: number; endMs: number };
+export type Sentence = { text: string; startMs: number; endMs: number };
 
-function sentences(captions: Caption[]): Sentence[] {
+export function sentences(captions: Caption[]): Sentence[] {
   const result: Sentence[] = [];
   let words: Caption[] = [];
   const flush = () => {
@@ -167,14 +167,22 @@ export function captionsToAss(
     titleY: number;
   },
 ) {
+  // Each phrase pops in slightly bigger than it settles.
+  const pop = "{\\fscx88\\fscy88\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)}";
   const lines = captionPages(captions).map(
     (page) =>
-      `Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${escapeAss(page.text)}`,
+      `Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop}${escapeAss(page.text)}`,
   );
   if (opts.title) {
-    const pos = `{\\an5\\pos(${OUT_W / 2},${opts.titleY})}`;
+    // Springs in at the start, then gives a little wobble now and then.
+    const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
+    const spring = "\\fscx30\\fscy30\\t(0,220,\\fscx118\\fscy118)\\t(220,380,\\fscx96\\fscy96)\\t(380,480,\\fscx100\\fscy100)";
+    const wobbles: string[] = [];
+    for (let t = 4000; t + 400 < opts.durationMs && wobbles.length < 12; t += 4000) {
+      wobbles.push(`\\t(${t},${t + 150},\\frz-3)\\t(${t + 150},${t + 300},\\frz3)\\t(${t + 300},${t + 400},\\frz0)`);
+    }
     lines.unshift(
-      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,${pos}${escapeAss(opts.title)}`,
+      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${spring}${wobbles.join("")}}${escapeAss(opts.title)}`,
     );
   }
   const titleSize = Math.round(opts.fontSize * 1.3);

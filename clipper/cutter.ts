@@ -1,10 +1,13 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import type { Caption } from "@remotion/captions";
 import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
+import { finishClip } from "./finish.ts";
 import { chooseLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
-import { captionsToAss, fontsDir, momentTitle, transcribeClip, writeAss } from "./subtitles.ts";
+import { aiTitle, type ChatLine, type Loudness, type Mood, planEdit, storyTitle } from "./story.ts";
+import { captionsToAss, fontsDir, transcribeClip, writeAss } from "./subtitles.ts";
 import { run } from "./tools.ts";
 
 // Transcription is CPU-heavy; with several channels clipping at once, running
@@ -84,7 +87,8 @@ function copyFonts(cwd: string) {
 }
 
 function imageFile(config: Config) {
-  if (!config.clip.image) return null;
+  // Videos are for banners; the webcam stand-in is a still picture.
+  if (!config.clip.image || /\.(mp4|webm|mov)$/i.test(config.clip.image)) return null;
   const file = path.join(imagesDir(config), config.clip.image);
   return existsSync(file) ? file : null;
 }
@@ -101,52 +105,101 @@ export async function cutClip(
     // When the moment happened (wall clock), for picking its name.
     at: number;
     out: string;
+    // What chat wrote and how loud the stream was (wall clock), for editing.
+    chat?: { at: number; text: string }[];
+    loudness?: { at: number; db: number }[];
     onStage?: (stage: string) => void;
   },
 ) {
   const { config, log } = opts;
-  const { cwd, duration, seek } = source(opts);
+  const { cwd } = source(opts);
   const base = path.basename(opts.out, ".mp4");
+  const windowMs = opts.to - opts.from;
+  const chat: ChatLine[] = (opts.chat ?? []).map((c) => ({ atMs: c.at - opts.from, text: c.text }));
+  const loudness: Loudness[] = (opts.loudness ?? []).map((l) => ({ atMs: l.at - opts.from, db: l.db }));
 
   opts.onStage?.("ищу вебку");
   const layout = await detectLayout(opts);
 
-  let subtitles: string | null = null;
-  let title: string | null = null;
-  if (config.subtitles.enabled || config.clip.title) {
+  // Speech over the whole window: the edit is chosen from it.
+  let captions: Caption[] = [];
+  if (config.subtitles.enabled || config.clip.title || config.clip.smartCut) {
     opts.onStage?.("распознаю речь");
     const wav = `${base}.wav`;
     try {
-      await run(opts.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...seek, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { cwd });
+      await run(opts.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...source(opts).seek, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { cwd });
       const started = Date.now();
-      const captions = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles));
+      captions = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles));
       log(`речь распознана: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
-      if (config.clip.title) {
-        title = momentTitle(captions, opts.at - opts.from);
-        log(title ? `название: ${title}` : "в момент никто не говорил, клип без названия");
-      }
-      const shown = config.subtitles.enabled ? captions : [];
-      if (shown.length > 0 || title) {
-        copyFonts(cwd);
-        await writeAss(
-          path.join(cwd, `${base}.ass`),
-          captionsToAss(shown, {
-            font: config.subtitles.font,
-            fontSize: config.subtitles.fontSize,
-            height: OUT_H,
-            durationMs: duration * 1000,
-            title,
-            titleY: titleY(layout),
-          }),
-        );
-        subtitles = `ass=${base}.ass:fontsdir=fonts`;
-      }
     } catch (error) {
-      log(`субтитры не получились: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
+      log(`речь не распознана: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
     } finally {
       rmSync(path.join(cwd, wav), { force: true });
     }
   }
+
+  opts.onStage?.("выбираю самое интересное");
+  const plan = planEdit({
+    windowMs,
+    atMs: opts.at - opts.from,
+    captions,
+    chat,
+    loudness,
+    maxSeconds: config.clip.maxSeconds,
+    smart: config.clip.smartCut,
+  });
+  if (config.clip.smartCut) {
+    const pauses = plan.keep.length - 1;
+    log(
+      `монтаж: ${Math.round((plan.endMs - plan.startMs) / 1000)} с вокруг пика (сила ${plan.score}` +
+        `${plan.mood ? `, чат: ${MOOD_NAMES[plan.mood]}` : ""})` +
+        (pauses ? `, вырезаю паузы: ${pauses}` : ""),
+    );
+  }
+
+  // From here on, times are in the clip's own time.
+  const shift = (ms: number) => ms - plan.startMs;
+  const clipCaptions = captions
+    .filter((c) => c.startMs >= plan.startMs && c.endMs <= plan.endMs)
+    .map((c) => ({ ...c, startMs: shift(c.startMs), endMs: shift(c.endMs) }));
+  const { duration, seek } = source({ ...opts, from: opts.from + plan.startMs, to: opts.from + plan.endMs });
+
+  let title: string | null = null;
+  if (config.clip.title) {
+    try {
+      title = await aiTitle({ captions, chat, peakMs: plan.peakMs, language: config.subtitles.language });
+      if (title) log(`название (нейросеть): ${title}`);
+    } catch (error) {
+      log(`нейросеть не ответила, придумываю сам: ${(error as Error).message.slice(0, 120)}`);
+    }
+    if (!title) {
+      const named = storyTitle({ captions, chat, loudness, peakMs: plan.peakMs, mood: plan.mood, windowMs });
+      title = named.title;
+      log(title ? `название: ${title} (${named.why})` : "в момент никто не говорил и чат молчал, клип без названия");
+    }
+  }
+
+  let subtitles: string | null = null;
+  const shown = config.subtitles.enabled ? clipCaptions : [];
+  if (shown.length > 0 || title) {
+    copyFonts(cwd);
+    await writeAss(
+      path.join(cwd, `${base}.ass`),
+      captionsToAss(shown, {
+        font: config.subtitles.font,
+        fontSize: config.subtitles.fontSize,
+        height: OUT_H,
+        durationMs: duration * 1000,
+        title,
+        titleY: titleY(layout),
+      }),
+    );
+    subtitles = `ass=${base}.ass:fontsdir=fonts`;
+  }
+
+  const banner = bannerFile(config);
+  const finishing = config.clip.smartCut || config.clip.hook || banner !== null;
+  const bodyFile = finishing ? path.join(cwd, `${base}.body.mp4`) : opts.out;
 
   opts.onStage?.("монтирую");
   try {
@@ -159,18 +212,47 @@ export async function cutClip(
         "-filter_complex", layoutFilter(layout, subtitles),
         "-map", "[v]",
         "-map", "0:a:0?",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", finishing ? "16" : "20", "-pix_fmt", "yuv420p",
         "-r", "30",
-        "-c:a", "aac", "-b:a", "160k",
+        "-c:a", "aac", "-b:a", finishing ? "192k" : "160k",
         "-movflags", "+faststart",
-        opts.out,
+        bodyFile,
       ],
       { cwd },
     );
   } finally {
     rmSync(path.join(cwd, `${base}.ass`), { force: true });
   }
-  return { layout, title, duration };
+
+  let total = duration;
+  if (finishing) {
+    opts.onStage?.("добавляю крючок, наезды и баннер");
+    try {
+      total = await finishClip({
+        ffmpeg: opts.ffmpeg,
+        body: bodyFile,
+        out: opts.out,
+        keep: plan.keep.map(([a, b]) => [shift(a), shift(b)]),
+        peakMs: shift(plan.peakMs),
+        hook: config.clip.hook,
+        punch: config.clip.smartCut,
+        banner,
+        bannerSeconds: config.clip.bannerSeconds,
+        log,
+      });
+    } finally {
+      rmSync(bodyFile, { force: true });
+    }
+  }
+  return { layout, title, duration: total };
+}
+
+const MOOD_NAMES: Record<Mood, string> = { laugh: "смех", hype: "восторг", fail: "провал", shock: "шок" };
+
+function bannerFile(config: Config) {
+  if (!config.clip.banner) return null;
+  const file = path.join(imagesDir(config), config.clip.banner);
+  return existsSync(file) ? file : null;
 }
 
 // One frame of what a clip would look like with the current settings, with

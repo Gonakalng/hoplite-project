@@ -58,7 +58,8 @@ test("ASS has the title for the whole clip and boxed captions", () => {
     title: "НАЗВАНИЕ {МОМЕНТА}",
     titleY: 800,
   });
-  assert.match(ass, /Dialogue: 1,0:00:00\.00,0:00:35\.00,Title,,0,0,0,,\{\\an5\\pos\(540,800\)\}НАЗВАНИЕ МОМЕНТА/);
+  // Springs in, then sits at its place for the whole clip.
+  assert.match(ass, /Dialogue: 1,0:00:00\.00,0:00:35\.00,Title,,0,0,0,,\{\\an5\\pos\(540,800\)\\fscx30[^}]*\}НАЗВАНИЕ МОМЕНТА/);
   assert.match(ass, /Style: Caption,Russo One,56,.*,1,5,2,2,90,90,/);
-  assert.match(ass, /Caption,,0,0,0,,Привет/);
+  assert.match(ass, /Caption,,0,0,0,,\{\\fscx88[^}]*\}Привет/);
 });

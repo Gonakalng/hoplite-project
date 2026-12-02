@@ -50,7 +50,9 @@ class ChannelRunner {
     this.detector = new HighlightDetector(config.detector, config.segmentSeconds);
     // Recording settings are common to all channels, read live from app.config.
     this.recorder = new Recorder(channel.url, this.dir, tools, app.config, this.log, (segment) => {
-      if (!this.config.detector.audio.enabled) return;
+      // Loudness also guides the smart edit, so it's measured for that too.
+      const { detector, clip } = this.config;
+      if (!detector.audio.enabled && !clip.smartCut) return;
       meanVolume(tools.ffmpeg, segment.file).then((db) => {
         const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
         if (trigger) void this.clip(trigger);
@@ -151,6 +153,8 @@ class ChannelRunner {
         at: trigger.at,
         out: path.join(this.app.clips.dir, file),
         config,
+        chat: this.detector.chatLog.filter((c) => c.at >= start && c.at <= end + 15_000),
+        loudness: this.detector.loudLog.filter((l) => l.at >= start && l.at <= end),
         log: this.log,
         onStage: (stage) => {
           if (this.clipping) this.clipping.stage = stage;

@@ -31,6 +31,10 @@ export const CHANNEL_SETTINGS = [
   "clip.preRollSeconds",
   "clip.postRollSeconds",
   "clip.maxSeconds",
+  "clip.banner",
+  "clip.bannerSeconds",
+  "clip.hook",
+  "clip.smartCut",
   "subtitles.enabled",
   "subtitles.fontSize",
   "subtitles.language",
@@ -56,6 +60,8 @@ export type Config = {
   quality: string;
   segmentSeconds: number;
   bufferMinutes: number;
+  // Link behind the Telegram button in the panel.
+  telegram: string;
   clip: {
     preRollSeconds: number;
     postRollSeconds: number;
@@ -71,6 +77,14 @@ export type Config = {
     title: boolean;
     // How much closer than the whole webcam to show the faces; 1 = whole webcam.
     webcamZoom: number;
+    // Picture or video in <workDir>/images shown before every clip; "" = none.
+    banner: string;
+    // How long the banner shows; a longer banner video is cut to this.
+    bannerSeconds: number;
+    // Open with 2-3 s of the clip's peak, then play the clip from its start.
+    hook: boolean;
+    // Start close to the action, end once the reaction dies down, drop pauses.
+    smartCut: boolean;
   };
   subtitles: {
     enabled: boolean;
@@ -124,7 +138,8 @@ export const defaults: Config = {
   quality: "best[height<=1080]/best",
   segmentSeconds: 2,
   bufferMinutes: 10,
-  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, webcamZoom: 1.4 },
+  telegram: "",
+  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, hook: true, smartCut: true },
   subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
@@ -241,6 +256,7 @@ export function normalizeConfig(input: unknown): Config {
     quality: str(c.quality, d.quality, 100),
     segmentSeconds: num(c.segmentSeconds, d.segmentSeconds, 1, 10),
     bufferMinutes: num(c.bufferMinutes, d.bufferMinutes, 2, 60),
+    telegram: telegramUrl(c.telegram),
     clip: {
       preRollSeconds: num(c.clip.preRollSeconds, d.clip.preRollSeconds, 3, 120),
       postRollSeconds: num(c.clip.postRollSeconds, d.clip.postRollSeconds, 0, 60),
@@ -249,6 +265,10 @@ export function normalizeConfig(input: unknown): Config {
       image: imageName(c.clip.image),
       title: bool(c.clip.title, d.clip.title),
       webcamZoom: num(c.clip.webcamZoom, d.clip.webcamZoom, 1, 3),
+      banner: imageName(c.clip.banner),
+      bannerSeconds: num(c.clip.bannerSeconds, d.clip.bannerSeconds, 1, 10),
+      hook: bool(c.clip.hook, d.clip.hook),
+      smartCut: bool(c.clip.smartCut, d.clip.smartCut),
     },
     subtitles: {
       enabled: bool(c.subtitles.enabled, d.subtitles.enabled),
@@ -293,6 +313,15 @@ export function normalizeConfig(input: unknown): Config {
     },
   };
 }
+
+// Only Telegram links, since the panel opens it in a new tab. "@name" and
+// "t.me/name" are completed to a full link.
+const telegramUrl = (v: unknown) => {
+  let url = typeof v === "string" ? v.trim() : "";
+  if (/^@\w{3,64}$/.test(url)) url = `https://t.me/${url.slice(1)}`;
+  else if (/^(t\.me|telegram\.me)\//.test(url)) url = `https://${url}`;
+  return /^https:\/\/(t\.me|telegram\.me)\/[\w+/?=&%.-]{1,200}$/.test(url) ? url : "";
+};
 
 // Uploaded images are only ever looked up by a bare file name.
 const imageName = (v: unknown) =>

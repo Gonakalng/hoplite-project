@@ -78,6 +78,14 @@ const IMAGE_KINDS = [
   { ext: ".webp", type: "image/webp", magic: (b: Buffer) => b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP" },
 ];
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+// Banners may also be short videos.
+const VIDEO_KINDS = [
+  { ext: ".mov", type: "video/quicktime", magic: (b: Buffer) => b.toString("latin1", 4, 8) === "ftyp" && b.toString("latin1", 8, 10) === "qt" },
+  { ext: ".mp4", type: "video/mp4", magic: (b: Buffer) => b.toString("latin1", 4, 8) === "ftyp" },
+  { ext: ".webm", type: "video/webm", magic: (b: Buffer) => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) },
+];
+const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
+const MEDIA_KINDS = [...IMAGE_KINDS, ...VIDEO_KINDS];
 
 export function startPanel(app: ClipperApp) {
   const port = app.config.panelPort;
@@ -212,14 +220,16 @@ export function startPanel(app: ClipperApp) {
         return;
 
       case "POST /api/images": {
-        const body = await readJson(req, Math.ceil(MAX_IMAGE_BYTES * 1.4));
+        const body = await readJson(req, Math.ceil(MAX_VIDEO_BYTES * 1.4));
         const data = Buffer.from(String(body.data ?? "").replace(/^data:[^,]*,/, ""), "base64");
-        const kind = IMAGE_KINDS.find((k) => k.magic(data));
-        if (!kind) throw new HttpError(400, "Нужна картинка PNG, JPG или WEBP");
-        if (data.length > MAX_IMAGE_BYTES) throw new HttpError(413, "Картинка больше 8 МБ");
+        const kind = MEDIA_KINDS.find((k) => k.magic(data));
+        if (!kind) throw new HttpError(400, "Нужна картинка PNG, JPG, WEBP или видео MP4, WEBM, MOV");
+        const video = VIDEO_KINDS.includes(kind);
+        if (!video && data.length > MAX_IMAGE_BYTES) throw new HttpError(413, "Картинка больше 8 МБ");
+        if (video && data.length > MAX_VIDEO_BYTES) throw new HttpError(413, "Видео больше 40 МБ");
         const dir = imagesDir(app.config);
         mkdirSync(dir, { recursive: true });
-        const file = `image-${Date.now()}-${randomBytes(3).toString("hex")}${kind.ext}`;
+        const file = `${video ? "video" : "image"}-${Date.now()}-${randomBytes(3).toString("hex")}${kind.ext}`;
         writeFileSync(path.join(dir, file), data);
         send(res, 200, { file });
         return;
@@ -227,7 +237,7 @@ export function startPanel(app: ClipperApp) {
 
       case "GET /api/images/:": {
         const file = parts[2];
-        const kind = IMAGE_KINDS.find((k) => file.endsWith(k.ext));
+        const kind = MEDIA_KINDS.find((k) => file.endsWith(k.ext));
         const full = path.join(imagesDir(app.config), file);
         if (!/^[\w-][\w.-]*$/.test(file) || !kind || !existsSync(full)) throw new HttpError(404, "Нет такой картинки");
         sendFile(req, res, full, kind.type);
