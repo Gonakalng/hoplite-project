@@ -191,6 +191,7 @@ export async function cutClip(
         height: OUT_H,
         durationMs: duration * 1000,
         title,
+        titleAnimation: config.clip.titleAnimation,
         titleY: titleY(layout),
       }),
     );
@@ -278,6 +279,7 @@ export async function previewFrame(opts: Source & { out: string }) {
       height: OUT_H,
       durationMs: 60_000,
       title: config.clip.title ? "А ЗДЕСЬ БУДЕТ НАЗВАНИЕ МОМЕНТА" : null,
+      titleAnimation: config.clip.titleAnimation,
       titleY: titleY(layout),
     }),
   );

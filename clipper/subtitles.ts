@@ -166,6 +166,8 @@ export function captionsToAss(
     height: number;
     durationMs: number;
     title: string | null;
+    // Default on; false = the title just appears, no pop.
+    titleAnimation?: boolean;
     titleY: number;
   },
 ) {
@@ -178,7 +180,7 @@ export function captionsToAss(
   if (opts.title) {
     // One quick pop at the start, then it stays still: movement all clip long distracts.
     const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
-    const spring = "\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)";
+    const spring = opts.titleAnimation === false ? "" : "\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)";
     lines.unshift(
       `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${spring}}${escapeAss(opts.title)}`,
     );

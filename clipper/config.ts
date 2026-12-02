@@ -28,6 +28,7 @@ export const CHANNEL_SETTINGS = [
   "clip.image",
   "clip.webcamZoom",
   "clip.title",
+  "clip.titleAnimation",
   "clip.preRollSeconds",
   "clip.postRollSeconds",
   "clip.maxSeconds",
@@ -75,6 +76,8 @@ export type Config = {
     image: string;
     // Name of the moment between webcam and game, taken from what was said.
     title: boolean;
+    // Title pops in at the start; off = it just appears and stays still.
+    titleAnimation: boolean;
     // How much closer than the whole webcam to show the faces; 1 = whole webcam.
     webcamZoom: number;
     // Picture or video in <workDir>/images shown before every clip; "" = none.
@@ -139,7 +142,7 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, hook: true, smartCut: true },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, hook: true, smartCut: true },
   subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
@@ -264,6 +267,7 @@ export function normalizeConfig(input: unknown): Config {
       layout: oneOf(c.clip.layout, ["auto", "blur", "image"], d.clip.layout),
       image: imageName(c.clip.image),
       title: bool(c.clip.title, d.clip.title),
+      titleAnimation: bool(c.clip.titleAnimation, d.clip.titleAnimation),
       webcamZoom: num(c.clip.webcamZoom, d.clip.webcamZoom, 1, 3),
       banner: imageName(c.clip.banner),
       bannerSeconds: num(c.clip.bannerSeconds, d.clip.bannerSeconds, 1, 10),
