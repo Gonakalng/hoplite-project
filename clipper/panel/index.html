@@ -6,18 +6,55 @@
     <title>Нарезчик стримов</title>
     <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="fx.css" />
   </head>
   <body>
     <div class="wallpaper" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <header class="top">
-      <div class="brand"><img src="icon.svg" alt="" /> Нарезчик стримов</div>
+      <div class="brand">
+        <button type="button" class="mascot" id="mascot" aria-label="Клипик — талисман. Нажмите, он что-нибудь скажет">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ab0ff" /><stop offset="1" stop-color="#2f6bff" /></linearGradient>
+            </defs>
+            <ellipse class="m-shadow" cx="32" cy="60.5" rx="15" ry="2.6" />
+            <g class="m-body">
+              <g class="m-blades">
+                <g class="blade b1"><path d="M32 17 L22 3 Q21 1.5 23.5 2 L35 14 Z" /></g>
+                <g class="blade b2"><path d="M32 17 L42 3 Q43 1.5 40.5 2 L29 14 Z" /></g>
+                <circle cx="32" cy="16" r="2.6" class="pivot" />
+              </g>
+              <rect x="9" y="16" width="46" height="40" rx="17" fill="url(#mg)" />
+              <rect x="13" y="19" width="38" height="10" rx="5" fill="#fff" opacity=".18" />
+              <circle cx="18" cy="42" r="3.4" fill="#ff8fb1" opacity=".75" />
+              <circle cx="46" cy="42" r="3.4" fill="#ff8fb1" opacity=".75" />
+              <g class="m-eyes">
+                <ellipse cx="24" cy="35" rx="4.6" ry="5.6" fill="#fff" />
+                <ellipse cx="40" cy="35" rx="4.6" ry="5.6" fill="#fff" />
+                <circle class="pupil" cx="25" cy="36" r="2.4" fill="#0b1734" />
+                <circle class="pupil" cx="41" cy="36" r="2.4" fill="#0b1734" />
+              </g>
+              <g class="m-happy"><path d="M19.5 36 Q24 30 28.5 36" /><path d="M35.5 36 Q40 30 44.5 36" /></g>
+              <path class="m-smile" d="M26 45 Q32 50.5 38 45" />
+              <path class="m-open" d="M25 44 Q32 55 39 44 Z" />
+            </g>
+          </svg>
+          <span class="m-bubble" role="status"></span>
+        </button>
+        <span class="brand-name">Нарезчик стримов</span>
+      </div>
       <nav class="tabs" role="tablist">
+        <i class="tab-ind" aria-hidden="true"></i>
         <button role="tab" data-tab="channels" aria-selected="true">Каналы</button>
         <button role="tab" data-tab="clips">Клипы <span class="count" id="clips-count"></span></button>
         <button role="tab" data-tab="settings">Настройки</button>
         <button role="tab" data-tab="log">Журнал</button>
       </nav>
       <div class="status" id="status"><span class="dot"></span><span id="status-text">Подключаюсь...</span></div>
+      <a id="tg" class="tg-btn" href="#" title="Наш Telegram">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="plane" d="M21.4 3.3 2.7 10.5c-1.3.5-1.3 1.3-.2 1.6l4.8 1.5 1.8 5.6c.2.6.4.8.8.8.5 0 .7-.2 1-.5l2.4-2.3 4.9 3.6c.9.5 1.5.2 1.8-.8l3.2-15.3c.3-1.3-.5-1.9-1.5-1.5ZM8.6 13.4l9.7-6.1c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4-1.8-4.8Z" /></svg>
+        <span>Telegram</span>
+      </a>
     </header>
 
     <main>
@@ -27,12 +64,18 @@
           <button class="primary">Добавить канал</button>
         </form>
         <div id="channels" class="channels"></div>
-        <p id="no-channels" class="empty" hidden>Каналов пока нет. Вставьте ссылку на стримера выше — программа будет следить за ним и сама вырезать яркие моменты.</p>
+        <div id="no-channels" class="empty" hidden>
+          <div class="empty-art radar"><i></i><i></i><i></i><span>📡</span></div>
+          <p>Каналов пока нет. Вставьте ссылку на стримера выше — программа будет следить за ним и сама вырезать яркие моменты.</p>
+        </div>
       </section>
 
       <section id="tab-clips" class="tab" hidden>
         <div id="clips" class="clips"></div>
-        <p id="no-clips" class="empty" hidden>Клипов пока нет. Они появятся здесь, когда программа поймает момент или вы нажмёте «Клип сейчас».</p>
+        <div id="no-clips" class="empty" hidden>
+          <div class="empty-art reel"><span class="film">🎬</span><span class="snipper">✂️</span><b>✨</b><b>✨</b><b>✨</b></div>
+          <p>Клипов пока нет. Они появятся здесь, когда программа поймает момент или вы нажмёте «Клип сейчас».</p>
+        </div>
       </section>
 
       <section id="tab-settings" class="tab" hidden>
@@ -50,7 +93,7 @@
             <div class="row image-row" data-show-if="clip.layout=image">
               <span>Картинка вместо вебки<small>PNG, JPG или WEBP до 8 МБ; любая форма — поместится целиком</small></span>
               <div class="image-field">
-                <img alt="Картинка вместо вебки" hidden />
+                <span class="media" hidden></span>
                 <input type="hidden" data-path="clip.image" />
                 <label class="ghost button">Выбрать картинку<input type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
               </div>
@@ -73,7 +116,32 @@
             </label>
             <label class="row check">
               <input type="checkbox" data-path="clip.title" />
-              <span>Название момента посередине <small>жёлтым, из фразы стримера перед моментом</small></span>
+              <span>Название момента посередине <small>жёлтым: самая яркая фраза стримера или то, что кричал чат</small></span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Баннер и умный монтаж</legend>
+            <div class="row image-row">
+              <span>Баннер в начале клипа<small>Картинка или короткое видео, показывается перед каждым клипом</small></span>
+              <div class="image-field">
+                <span class="media" hidden></span>
+                <input type="hidden" data-path="clip.banner" />
+                <label class="ghost button">Выбрать файл<input type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime" hidden /></label>
+                <button type="button" class="ghost danger remove-media" hidden>Убрать баннер</button>
+              </div>
+            </div>
+            <label class="row">
+              <span>Длительность баннера, с</span>
+              <input type="number" min="1" max="10" step="1" data-path="clip.bannerSeconds" data-type="number" />
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.hook" />
+              <span>Крючок в начале <small>сначала 2–3 секунды самого яркого момента, потом клип целиком</small></span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.smartCut" />
+              <span>Умный монтаж <small>начинать ближе к действию, заканчивать, когда реакция стихла, вырезать паузы, наезд камеры на пике</small></span>
             </label>
           </fieldset>
 
@@ -249,6 +317,14 @@
             <label class="row">
               <span>Подпись<small>{title} — название момента, {channel} — стример, {url} — ссылка на стрим</small></span>
               <input type="text" data-path="publish.tiktok.title" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Telegram</legend>
+            <label class="row">
+              <span>Ссылка на Telegram<small>Кнопка в шапке откроет её в новой вкладке. Подходит https://t.me/имя, t.me/имя или @имя — всё остальное не сохранится</small></span>
+              <input type="text" data-path="telegram" placeholder="https://t.me/ваш_канал" autocomplete="off" />
             </label>
           </fieldset>
 

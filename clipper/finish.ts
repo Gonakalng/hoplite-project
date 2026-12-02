@@ -87,8 +87,9 @@ export async function finishClip(opts: {
           "[0:v]split=2[a][b];" +
             `[a]scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase,crop=${OUT_W}:${OUT_H},boxblur=20:2[bg];` +
             `[b]scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];` +
+            // No fade-in: the first frame is the thumbnail on TikTok and Shorts.
             `[bg][fg]overlay=(W-w)/2:(H-h)/2,${VF},trim=duration=${seconds.toFixed(2)},` +
-            `fade=t=in:st=0:d=0.2,fade=t=out:st=${Math.max(0, seconds - 0.2).toFixed(2)}:d=0.2:color=white[v];` +
+            `fade=t=out:st=${Math.max(0, seconds - 0.2).toFixed(2)}:d=0.2:color=white[v];` +
             `[${sound ? 0 : 1}:a]${AF},apad,atrim=duration=${seconds.toFixed(2)}[a]`,
           "-map", "[v]", "-map", "[a]",
         ],

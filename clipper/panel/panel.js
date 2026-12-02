@@ -1,6 +1,8 @@
 // The clipper's control panel. Plain browser JavaScript, no build step:
 // state comes from the server over /api/events, actions go to /api/*.
 
+import { burst, burstAt, floaters, setupMascot, setupPointerFx, setupTabIndicator } from "./fx.js";
+
 const $ = (selector, root = document) => root.querySelector(selector);
 
 const el = (tag, attrs = {}, ...children) => {
@@ -15,11 +17,32 @@ const el = (tag, attrs = {}, ...children) => {
   return node;
 };
 
-function toast(message, error = false) {
-  const node = el("div", { class: `toast${error ? " error" : ""}` }, message);
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function toast(message, error = false, icon = null) {
+  const node = el("div", { class: `toast${error ? " error" : ""}` }, icon ? el("span", { class: "toast-icon" }, icon) : null, el("span", {}, message));
   // An open dialog covers everything else on the page.
   ($("#channel-dialog").open ? $("#dialog-toasts") : $("#toasts")).append(node);
-  setTimeout(() => node.remove(), error ? 7000 : 3500);
+  setTimeout(
+    () => {
+      node.classList.add("out");
+      setTimeout(() => node.remove(), reducedMotion.matches ? 0 : 300);
+    },
+    error ? 7000 : 3500,
+  );
+}
+
+floaters($(".wallpaper"));
+const mascot = setupMascot();
+const placeTabIndicator = setupTabIndicator();
+setupPointerFx();
+
+// Put nodes in the given order, touching only those that are out of place so
+// running animations and <video> players are not restarted.
+function arrange(list, nodes) {
+  nodes.forEach((node, index) => {
+    if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null);
+  });
 }
 
 async function api(method, url, body) {
@@ -49,6 +72,7 @@ function showTab(name) {
   }
   for (const section of document.querySelectorAll(".tab")) section.hidden = section.id !== `tab-${name}`;
   history.replaceState(null, "", `#${name}`);
+  placeTabIndicator();
 }
 for (const button of document.querySelectorAll("[data-tab]")) {
   button.addEventListener("click", () => showTab(button.dataset.tab));
@@ -85,10 +109,10 @@ const STATE_LABEL = {
 };
 
 function channelCard(name) {
-  const card = el("article", { class: "channel" });
+  const card = el("article", { class: "channel", style: `--i:${Math.min(channelCards.size, 12)}` });
   card.innerHTML = `
     <div class="channel-head">
-      <div><h3></h3><div class="sub"><a target="_blank" rel="noreferrer"></a><button class="link-button remove">убрать</button> <span class="own-tag" hidden>свои настройки</span></div></div>
+      <div class="channel-title"><h3></h3><div class="sub"><a target="_blank" rel="noreferrer"></a><button class="link-button remove">убрать</button> <span class="own-tag" hidden>свои настройки</span></div></div>
       <span class="badge"></span>
     </div>
     <div class="meters">
@@ -96,10 +120,10 @@ function channelCard(name) {
       <div class="meter chat"><span></span><div class="bar"><i></i></div></div>
       <div class="meter loud"><span></span><div class="bar"><i></i></div></div>
     </div>
-    <div class="clipping" hidden><span class="spinner"></span><span></span></div>
+    <div class="clipping" hidden><span class="snip" aria-hidden="true">✂</span><span></span></div>
     <div class="preview" hidden></div>
     <div class="actions">
-      <button class="primary clip-now">✂ Клип сейчас</button>
+      <button class="primary clip-now"><span class="sc" aria-hidden="true">✂</span> Клип сейчас</button>
       <button class="ghost show-preview">Предпросмотр</button>
       <button class="ghost channel-settings" title="Настройки только для этого стримера">⚙ Настройки</button>
       <button class="ghost pause" title="Не записывать и не резать, пока не запустите снова"></button>
@@ -142,6 +166,7 @@ function loadPreview(name, card) {
 function renderChannels() {
   const list = $("#channels");
   const seen = new Set();
+  const order = [];
   for (const ch of state.channels) {
     seen.add(ch.name);
     let card = channelCards.get(ch.name);
@@ -149,7 +174,7 @@ function renderChannels() {
       card = channelCard(ch.name);
       channelCards.set(ch.name, card);
     }
-    list.append(card);
+    order.push(card);
     card.classList.toggle("live", ch.state === "live");
     $("h3", card).textContent = ch.name;
     $(".own-tag", card).hidden = Object.keys(ch.settings).length === 0;
@@ -157,7 +182,7 @@ function renderChannels() {
     link.href = ch.url;
     link.textContent = ch.platform;
     const badge = $(".badge", card);
-    badge.textContent = (ch.state === "live" ? "● " : "") + STATE_LABEL[ch.state];
+    badge.textContent = STATE_LABEL[ch.state];
     badge.classList.toggle("live", ch.state === "live");
     const paused = ch.state === "paused";
     badge.classList.toggle("paused", paused);
@@ -195,6 +220,7 @@ function renderChannels() {
 
     const clipping = $(".clipping", card);
     clipping.hidden = !ch.clipping;
+    card.classList.toggle("clipping-now", Boolean(ch.clipping));
     if (ch.clipping) {
       clipping.lastElementChild.textContent = `Делаю клип (${ch.clipping.reason}): ${ch.clipping.stage}...`;
     }
@@ -207,6 +233,7 @@ function renderChannels() {
       channelCards.delete(name);
     }
   }
+  arrange(list, order);
   $("#no-channels").hidden = state.channels.length > 0;
 }
 
@@ -224,11 +251,27 @@ $("#add-channel").addEventListener("submit", (event) => {
 // Clips ------------------------------------------------------------------------
 
 const clipCards = new Map();
+// Ids seen so far; null until the first state, so loading the page is not a celebration.
+let knownClips = null;
+
+function celebrate(clip, extra = 1) {
+  const title = clip.title ? `«${clip.title}»` : `клип от ${clip.channel}`;
+  toast(extra > 1 ? `Новых клипов: ${extra}! 🎉` : `Новый клип: ${title}`, false, "🎬");
+  mascot.cheer(extra > 1 ? "Ура, сразу несколько!" : "Ура, новый клип!");
+  burst(window.innerWidth / 2, window.innerHeight * 0.4, { count: 46 });
+  setTimeout(() => burst(window.innerWidth * 0.18, window.innerHeight * 0.75, { count: 24 }), 220);
+  setTimeout(() => burst(window.innerWidth * 0.82, window.innerHeight * 0.75, { count: 24 }), 380);
+}
+window.clipperFx = {
+  celebrate: (title = "Тестовый момент") => celebrate({ title, channel: "test" }),
+  burst,
+  burstAt,
+};
 
 function clipCard(clip) {
   const card = el(
     "article",
-    { class: "clip" },
+    { class: "clip", style: `--i:${Math.min(clipCards.size, 12)}` },
     el("video", { src: `/clips/${encodeURIComponent(clip.file)}`, controls: true, preload: "metadata", playsinline: true }),
     el(
       "div",
@@ -245,14 +288,21 @@ function clipCard(clip) {
 function renderClips() {
   const list = $("#clips");
   const seen = new Set();
+  const order = [];
+  const fresh = knownClips ? state.clips.filter((c) => !knownClips.has(c.id)) : [];
   for (const clip of state.clips) {
     seen.add(clip.id);
     let card = clipCards.get(clip.id);
     if (!card) {
       card = clipCard(clip);
       clipCards.set(clip.id, card);
+      if (knownClips && !knownClips.has(clip.id)) {
+        card.classList.add("fresh");
+        card.addEventListener("pointerenter", () => card.classList.remove("fresh"), { once: true });
+        setTimeout(() => card.classList.remove("fresh"), 90_000);
+      }
     }
-    list.append(card);
+    order.push(card);
     const title = $(".clip-title", card);
     title.textContent = clip.title || "Без названия";
     title.classList.toggle("none", !clip.title);
@@ -315,8 +365,19 @@ function renderClips() {
       clipCards.delete(id);
     }
   }
+  arrange(list, order);
   $("#no-clips").hidden = state.clips.length > 0;
-  $("#clips-count").textContent = state.clips.length ? String(state.clips.length) : "";
+  const count = $("#clips-count");
+  const countText = state.clips.length ? String(state.clips.length) : "";
+  if (count.textContent !== countText) {
+    count.textContent = countText;
+    count.classList.remove("bump");
+    void count.offsetWidth;
+    count.classList.add("bump");
+    placeTabIndicator();
+  }
+  knownClips = new Set(state.clips.map((c) => c.id));
+  if (fresh.length) celebrate(fresh[0], fresh.length);
 }
 
 // Settings --------------------------------------------------------------------
@@ -367,21 +428,47 @@ function readField(field) {
 
 // The picture is uploaded as soon as it's chosen; the form keeps only its
 // file name until it's saved.
+const isVideo = (file) => /\.(mp4|webm|mov)$/i.test(file);
+const MB = 1024 * 1024;
+
+// Also used for the clip banner, which may be a short video.
 function setupImagePickers(root) {
   for (const box of root.querySelectorAll(".image-field")) {
-    const hidden = $('[data-path="clip.image"]', box);
-    const img = $("img", box);
+    const hidden = $('input[type="hidden"][data-path]', box);
+    const banner = hidden.dataset.path === "clip.banner";
+    const media = $(".media", box);
     const file = $('input[type="file"]', box);
+    const remove = $(".remove-media", box);
     hidden.refresh = () => {
-      img.hidden = !hidden.value;
-      if (hidden.value) img.src = `/api/images/${encodeURIComponent(hidden.value)}`;
+      media.hidden = !hidden.value;
+      if (remove) remove.hidden = !hidden.value;
+      if (!hidden.value) {
+        delete media.dataset.file;
+        return media.replaceChildren();
+      }
+      if (media.dataset.file === hidden.value) return;
+      media.dataset.file = hidden.value;
+      const src = `/api/images/${encodeURIComponent(hidden.value)}`;
+      media.replaceChildren(
+        isVideo(hidden.value)
+          ? el("video", { src, loop: true, autoplay: true, playsinline: true, "aria-label": "Баннер" })
+          : el("img", { src, alt: banner ? "Баннер" : "Картинка вместо вебки" }),
+      );
+      const video = $("video", media);
+      if (video) video.muted = true;
     };
     hidden.refresh();
+    remove?.addEventListener("click", () => {
+      hidden.value = "";
+      hidden.refresh();
+      hidden.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     file.addEventListener("change", () => {
       const chosen = file.files[0];
       file.value = "";
       if (!chosen) return;
-      if (chosen.size > 8 * 1024 * 1024) return toast("Картинка больше 8 МБ", true);
+      const video = chosen.type.startsWith("video/");
+      if (chosen.size > (video ? 40 : 8) * MB) return toast(video ? "Видео больше 40 МБ" : "Картинка больше 8 МБ", true);
       const reader = new FileReader();
       reader.onload = () =>
         run(
@@ -389,7 +476,7 @@ function setupImagePickers(root) {
             hidden.value = r.file;
             hidden.refresh();
             hidden.dispatchEvent(new Event("input", { bubbles: true }));
-            toast("Картинка загружена — не забудьте сохранить");
+            toast(banner ? "Баннер загружен — не забудьте сохранить" : "Картинка загружена — не забудьте сохранить", false, "🖼️");
           }),
         );
       reader.readAsDataURL(chosen);
@@ -422,7 +509,8 @@ form.addEventListener("submit", (event) => {
     api("PUT", "/api/settings", settings).then(async () => {
       const fresh = await api("GET", "/api/state");
       fillSettings(fresh.config);
-      toast("Настройки сохранены и уже работают");
+      toast("Настройки сохранены и уже работают", false, "✅");
+      mascot.cheer("Сохранил!");
     }),
   );
 });
@@ -576,14 +664,60 @@ function logLine(line) {
   if (atBottom) list.scrollTop = list.scrollHeight;
 }
 
+// Telegram ---------------------------------------------------------------------
+
+const telegramUrl = (value) => {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  if (text.startsWith("@")) return `https://t.me/${text.slice(1)}`;
+  return /^https?:\/\//i.test(text) ? text : `https://${text}`;
+};
+const tg = $("#tg");
+function renderTelegram() {
+  const url = telegramUrl(state.config.telegram);
+  if (url) {
+    tg.href = url;
+    tg.target = "_blank";
+    tg.rel = "noopener noreferrer";
+  } else {
+    tg.href = "#settings";
+    tg.removeAttribute("target");
+    tg.removeAttribute("rel");
+  }
+  tg.classList.toggle("unset", !url);
+}
+tg.addEventListener("click", (event) => {
+  if (telegramUrl(state?.config.telegram)) return;
+  event.preventDefault();
+  toast("Ссылка на Telegram пока не задана — добавьте её в Настройках", false, "✈️");
+  mascot.say("Тут пока пусто 🙈");
+  tg.classList.remove("shake");
+  void tg.offsetWidth;
+  tg.classList.add("shake");
+});
+
 // Live updates ----------------------------------------------------------------
 
+const lastStates = new Map();
+function announceLive() {
+  for (const ch of state.channels) {
+    const before = lastStates.get(ch.name);
+    if (before !== undefined && before !== "live" && ch.state === "live") {
+      toast(`${ch.name} в эфире!`, false, "🔴");
+      mascot.cheer("Эфир начался!");
+    }
+    lastStates.set(ch.name, ch.state);
+  }
+}
+
 function render() {
+  announceLive();
   renderStatus();
   renderChannels();
   renderClips();
   renderYoutube();
   renderTiktok();
+  renderTelegram();
 }
 
 async function connect() {
