@@ -142,7 +142,7 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, hook: true, smartCut: true },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, hook: false, smartCut: true },
   subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
