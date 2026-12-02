@@ -176,15 +176,11 @@ export function captionsToAss(
       `Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop}${escapeAss(page.text)}`,
   );
   if (opts.title) {
-    // Springs in at the start, then gives a little wobble now and then.
+    // One quick pop at the start, then it stays still: movement all clip long distracts.
     const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
-    const spring = "\\fscx30\\fscy30\\t(0,220,\\fscx118\\fscy118)\\t(220,380,\\fscx96\\fscy96)\\t(380,480,\\fscx100\\fscy100)";
-    const wobbles: string[] = [];
-    for (let t = 4000; t + 400 < opts.durationMs && wobbles.length < 12; t += 4000) {
-      wobbles.push(`\\t(${t},${t + 150},\\frz-3)\\t(${t + 150},${t + 300},\\frz3)\\t(${t + 300},${t + 400},\\frz0)`);
-    }
+    const spring = "\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)";
     lines.unshift(
-      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${spring}${wobbles.join("")}}${escapeAss(opts.title)}`,
+      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${spring}}${escapeAss(opts.title)}`,
     );
   }
   const titleSize = Math.round(opts.fontSize * 1.3);

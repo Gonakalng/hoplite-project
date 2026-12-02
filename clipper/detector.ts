@@ -52,6 +52,8 @@ export class HighlightDetector {
   }
 
   addChatMessage(text: string, at: number) {
+    // Bot commands ("!уволен", "!song") are spam from one viewer, not a reaction.
+    if (text.trimStart().startsWith("!")) return;
     this.chatLog.push({ at, text: text.slice(0, 200) });
     this.prune(this.chatLog, at);
     const lower = text.toLowerCase();

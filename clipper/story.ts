@@ -127,11 +127,11 @@ export function planEdit(opts: {
 
   if (!opts.smart) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score };
 
-  // Start: a phrase beginning 6-18 s before the peak, closest to 10 s, so
-  // the viewer gets just enough setup.
+  // Start: a phrase beginning 10-25 s before the peak, closest to 15 s, so
+  // the viewer sees what the reaction is about, not just the reaction.
   const phrases = sentences(captions);
-  const target = peakMs - 10_000;
-  const starts = phrases.map((s) => s.startMs).filter((ms) => ms >= peakMs - 18_000 && ms <= peakMs - 6_000);
+  const target = peakMs - 15_000;
+  const starts = phrases.map((s) => s.startMs).filter((ms) => ms >= peakMs - 25_000 && ms <= peakMs - 10_000);
   let startMs = starts.length
     ? starts.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a)) - 250
     : target;
@@ -150,10 +150,11 @@ export function planEdit(opts: {
   const phraseAtEnd = phrases.find((s) => s.startMs < endMs && s.endMs > endMs);
   if (phraseAtEnd) endMs = phraseAtEnd.endMs + 400;
   endMs = Math.min(windowMs, endMs, startMs + opts.maxSeconds * 1000);
-  // Too short to make sense of: give it room on both sides.
-  if (endMs - startMs < 12_000) {
-    endMs = Math.min(windowMs, startMs + 12_000);
-    startMs = Math.max(0, endMs - 12_000);
+  // Too short to make sense of: give it room, mostly before the peak.
+  const MIN_MS = 20_000;
+  if (endMs - startMs < MIN_MS) {
+    startMs = Math.max(0, endMs - MIN_MS);
+    endMs = Math.min(windowMs, startMs + MIN_MS);
   }
 
   // Dead air: over 2 s with nobody talking, a quiet stream and a quiet chat.
@@ -198,39 +199,21 @@ export function mapTime(keep: [number, number][], ms: number) {
   return out;
 }
 
-const MOOD_TITLES: Record<Mood, string[]> = {
-  laugh: ["ЧАТ УМЕР СО СМЕХУ", "Я НЕ МОГУ, ЭТО СЛИШКОМ СМЕШНО"],
-  hype: ["ЭТО БЫЛО ЛЕГЕНДАРНО", "ЧАТ НЕ ПОВЕРИЛ ГЛАЗАМ"],
-  fail: ["ПОЛНЫЙ ПРОВАЛ", "ЭТО БЫЛО БОЛЬНО"],
-  shock: ["ЧТО ЭТО БЫЛО?!", "ВЕСЬ ЧАТ В ШОКЕ"],
-};
-
 function fit(text: string, maxChars = 30) {
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const kept: string[] = [];
   for (const word of words.slice(0, 7)) {
-    if (kept.length && [...kept, word].join(" ").length > maxChars) break;
+    if (kept.length && [...kept, word].join(" ").replace(/[.,;:!?…—-]+$/, "").length > maxChars) break;
     kept.push(word);
   }
+  // Never end on a dangling "не", "и", "в" before the ellipsis.
+  while (kept.length > 2 && kept.length < words.length && kept.at(-1)!.replace(/\P{L}/gu, "").length <= 2) kept.pop();
   const short = kept.join(" ").replace(/[.,;:—-]+$/, "");
   return (kept.length < words.length ? `${short}...` : short).toUpperCase();
 }
 
-// What chat kept repeating at the peak, e.g. "КЛАТЧ" or "НЕЕТ".
-export function chatCatchphrase(chat: ChatLine[], fromMs: number, toMs: number) {
-  const counts = new Map<string, number>();
-  for (const line of chat) {
-    if (line.atMs < fromMs || line.atMs > toMs) continue;
-    const text = line.text.trim().toLowerCase().replace(/(.)\1{2,}/gu, "$1$1");
-    if (!/^[\p{L}\s!?]{3,24}$/u.test(text)) continue;
-    counts.set(text, (counts.get(text) ?? 0) + 1);
-  }
-  const [best] = [...counts].sort((a, b) => b[1] - a[1]);
-  return best && best[1] >= 4 ? best[0].toUpperCase() : null;
-}
-
 // The line that made the moment: said just before the peak, loud, emotional,
-// short, and followed by chat going off. Without one, what chat shouted.
+// short, and followed by chat going off.
 export function storyTitle(opts: {
   captions: Caption[];
   chat: ChatLine[];
@@ -265,15 +248,11 @@ export function storyTitle(opts: {
     if (words.every((w) => FILLER.test(w))) score -= 4;
     if (!best || score > best.score) best = { s, score };
   }
-  if (best && best.score >= 2) return { title: fit(best.s.text), why: "самая яркая фраза стримера в момент" };
-  const phrase = chatCatchphrase(opts.chat, opts.peakMs - 2000, opts.peakMs + 12_000);
-  if (phrase) return { title: fit(`ЧАТ: «${phrase}»`), why: "так отреагировал чат" };
-  if (opts.mood) {
-    const options = MOOD_TITLES[opts.mood];
-    return { title: options[Math.floor(opts.peakMs / 1000) % options.length], why: "по настроению чата" };
-  }
+  // Only the streamer's own words: chat memes and stock phrases read as
+  // random text to someone who wasn't watching the stream.
+  if (best && best.score >= 1) return { title: fit(best.s.text), why: "самая яркая фраза стримера в момент" };
   const nearest = momentTitle(opts.captions, opts.peakMs);
-  return { title: nearest, why: nearest ? "фраза рядом с моментом" : "в момент никто не говорил" };
+  return { title: nearest, why: nearest ? "фраза стримера рядом с моментом" : "в момент никто не говорил" };
 }
 
 // With an OpenAI key in .env, a language model reads what was said and what

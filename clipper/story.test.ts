@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
-import { chatCatchphrase, chatMood, type ChatLine, mapTime, planEdit, storyTitle } from "./story.ts";
+import { chatMood, type ChatLine, mapTime, planEdit, storyTitle } from "./story.ts";
 
 function speech(startMs: number, text: string): Caption[] {
   return text.split(" ").map((word, i) => ({
@@ -77,10 +77,25 @@ test("the title is the emotional line chat reacted to, not just the nearest one"
   assert.equal(title, "НЕТ НЕТ НЕТ, ЭТО НЕВОЗМОЖНО!");
 });
 
-test("with nobody talking the title comes from chat", () => {
-  const chat = chatBurst(40_000, 20_000, "КЛАТЧЧЧЧ");
-  assert.equal(chatCatchphrase(chat, 20_000, 40_000), "КЛАТЧЧ");
-  assert.equal(chatMood(chat, 20_000, 40_000), "hype");
-  const { title } = storyTitle({ captions: [], chat, loudness: [], peakMs: 21_000, mood: "hype", windowMs: 40_000 });
-  assert.equal(title, "ЧАТ: «КЛАТЧЧ»");
+test("chat memes never become the title; without speech there is none", () => {
+  const chat = chatBurst(40_000, 20_000, "УВОЛЕН");
+  assert.equal(chatMood(chatBurst(40_000, 20_000, "КЛАТЧЧЧЧ"), 20_000, 40_000), "hype");
+  const { title } = storyTitle({ captions: [], chat, loudness: [], peakMs: 21_000, mood: null, windowMs: 40_000 });
+  assert.equal(title, null);
+});
+
+// The bratishkinoff clip: a remark, then chat spams "УВОЛЕН". The clip must
+// keep what led up to it and be named after what the streamer said.
+test("a reaction to a remark keeps the setup and the remark is the title", () => {
+  const captions = [
+    ...speech(5_000, "Смотрите, тут отсылка к старой серии."),
+    ...speech(16_000, "Я так скажу, хуйня, не отсылка, блять."),
+    ...speech(23_000, "Я так понял, мы открываем погоду туман в этой игре, правильно?"),
+  ];
+  const chat = chatBurst(60_000, 17_000, "УВОЛЕН", 40);
+  const plan = planEdit({ windowMs: 60_000, atMs: 20_000, captions, chat, loudness: [], maxSeconds: 120, smart: true });
+  assert.ok(plan.endMs - plan.startMs >= 20_000, JSON.stringify(plan));
+  assert.ok(plan.startMs <= 5_000, `start ${plan.startMs}`);
+  const { title } = storyTitle({ captions, chat, loudness: [], peakMs: plan.peakMs, mood: plan.mood, windowMs: 60_000 });
+  assert.equal(title, "Я ТАК СКАЖУ, ХУЙНЯ, НЕ ОТСЫЛКА...");
 });

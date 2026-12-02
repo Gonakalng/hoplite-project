@@ -720,3 +720,20 @@
 :root[data-theme="neon"] .channel.paused, :root[data-theme="light"] .channel.paused { opacity: 0.9; }
 :root[data-theme="light"] .primary:disabled { filter: none; opacity: 0.45; }
 :root[data-theme="light"] .ghost:disabled { opacity: 0.5; }
+
+/* Mid-size windows (laptops): everything in the header on one line. */
+@media (min-width: 761px) and (max-width: 1500px) {
+  .top { gap: 14px; }
+  .status { white-space: nowrap; flex: none; }
+  .theme-btn { padding: 8px 11px; }
+  .theme-btn-text { display: none; }
+  .tg-btn { flex: none; }
+}
+@media (min-width: 761px) and (max-width: 1300px) {
+  .tg-btn > span { display: none; }
+  .tg-btn { padding: 8px 10px; }
+  .top { gap: 10px; padding-left: 16px; padding-right: 16px; }
+}
+@media (min-width: 761px) and (max-width: 1080px) {
+  .brand-name { display: none; }
+}

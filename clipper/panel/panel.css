@@ -305,6 +305,8 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent);
 }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .actions .primary { flex: 1; }
+/* The main action gets its own row: squeezed between the others it was cut to "✂ Кли". */
+.actions .clip-now { flex: 1 1 100%; }
 .preview { display: grid; place-items: center; gap: 8px; text-align: center; background: rgba(4, 12, 32, 0.5); border: 1px dashed var(--line-strong); border-radius: 14px; min-height: 120px; color: var(--muted); font-size: 13px; padding: 10px; }
 .preview img { width: 240px; aspect-ratio: 9 / 16; border-radius: 10px; display: block; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
 .channel.paused { opacity: 0.72; }
