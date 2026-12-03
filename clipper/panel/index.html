@@ -173,16 +173,53 @@
               <input type="number" min="0" max="60" data-path="clip.postRollSeconds" data-type="number" />
             </label>
             <label class="row">
+              <span>Самый короткий клип, секунд<small>умный монтаж не сделает клип короче</small></span>
+              <input type="number" min="5" max="60" data-path="clip.minSeconds" data-type="number" data-default="10" />
+            </label>
+            <label class="row">
               <span>Самый длинный клип, секунд<small>пока чат или крик не стихают, клип растёт до этой длины</small></span>
-              <input type="number" min="15" max="180" data-path="clip.maxSeconds" data-type="number" />
+              <input type="number" min="10" max="180" data-path="clip.maxSeconds" data-type="number" />
             </label>
             <label class="row check">
               <input type="checkbox" data-path="clip.title" />
-              <span>Название момента посередине <small>жёлтым: самая яркая фраза стримера</small></span>
+              <span>Надпись сверху <small>жёлтым между вебкой и игрой: короткая яркая фраза стримера</small></span>
+            </label>
+            <label class="row">
+              <span>Одна надпись для всех клипов<small>пусто — программа выбирает фразу сама для каждого клипа</small></span>
+              <input type="text" maxlength="60" data-path="clip.titleText" data-default="" placeholder="например: ЛУЧШЕЕ СО СТРИМА" autocomplete="off" />
             </label>
             <label class="row check">
               <input type="checkbox" data-path="clip.titleAnimation" data-default="true" />
-              <span>Анимация названия <small>коротко «выпрыгивает» в начале клипа; без галочки просто стоит на месте</small></span>
+              <span>Анимация надписи <small>коротко «выпрыгивает» в начале клипа; без галочки просто стоит на месте</small></span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Что искать</legend>
+            <p class="hint">Что важнее при выборе куска для клипа: 0 — не учитывать, 10 — главное.</p>
+            <label class="row">
+              <span>Смех <output data-for="clip.focus.laugh"></output><small>смех стримера и «ахах», KEKW в чате</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.laugh" data-type="number" data-default="6" />
+            </label>
+            <label class="row">
+              <span>Чат <output data-for="clip.focus.chat"></output><small>чат вдруг пишет намного больше обычного</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.chat" data-type="number" data-default="5" />
+            </label>
+            <label class="row">
+              <span>Крики <output data-for="clip.focus.shouts"></output><small>стример кричит дольше полсекунды</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.shouts" data-type="number" data-default="5" />
+            </label>
+            <label class="row">
+              <span>Восклицания <output data-for="clip.focus.exclamations"></output><small>«нет-нет-нет!», «капец», «да ладно?!»</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.exclamations" data-type="number" data-default="4" />
+            </label>
+            <label class="row">
+              <span>Выстрелы и удары <output data-for="clip.focus.hits"></output><small>резкие громкие звуки в игре</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.hits" data-type="number" data-default="4" />
+            </label>
+            <label class="row">
+              <span>Громкость <output data-for="clip.focus.loudness"></output><small>стрим просто стал громче обычного</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.loudness" data-type="number" data-default="3" />
             </label>
           </fieldset>
 
@@ -202,12 +239,8 @@
               <input type="number" min="1" max="10" step="1" data-path="clip.bannerSeconds" data-type="number" />
             </label>
             <label class="row check">
-              <input type="checkbox" data-path="clip.hook" data-default="false" />
-              <span>Крючок в начале <small>сначала 2–3 секунды самого яркого момента, потом клип целиком</small></span>
-            </label>
-            <label class="row check">
               <input type="checkbox" data-path="clip.smartCut" />
-              <span>Умный монтаж <small>начинать ближе к действию, заканчивать, когда реакция стихла, вырезать паузы, наезд камеры на пике</small></span>
+              <span>Умный монтаж <small>начинать за несколько секунд до действия, заканчивать, когда реакция стихла, вырезать паузы, наезд камеры на пике</small></span>
             </label>
           </fieldset>
 
@@ -216,6 +249,14 @@
             <label class="row check">
               <input type="checkbox" data-path="subtitles.enabled" />
               <span>Показывать субтитры</span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="subtitles.highlight" data-default="true" />
+              <span>Подсвечивать слово <small>слово, которое сейчас говорят, голубое и чуть крупнее</small></span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="subtitles.censor" data-default="false" />
+              <span>Закрывать мат <small>писк вместо мата в звуке, «б****» в субтитрах и надписи</small></span>
             </label>
             <label class="row">
               <span>Распознавание речи<small>крупнее — точнее, но медленнее</small></span>

@@ -39,10 +39,16 @@ const HALLUCINATIONS = [
   /подпис(ыв|)айтесь/i,
   /редактор/i,
   /корректор/i,
+  /закомолдин/i,
   // Sound descriptions rather than speech: "(ЗВУК ЗВУКА)", "[музыка]".
   /^\s*[[(*][^\])*]*[\])*]?(\s*[[(*][^\])*]*[\])*]?)*\s*$/,
 ];
 
+// Non-speech marks like [музыка], (смеётся), *крики*, [BLANK_AUDIO].
+const SOUND_MARK = /^\s*[[(*][^\])*]*[\])*]?(\s*[[(*][^\])*]*[\])*]?)*\s*$/;
+
+// Speech as words, plus the non-speech marks Whisper heard (laughter,
+// shouting, shots), which help find the moment but never reach the screen.
 export async function transcribeClip(wav: string, opts: Config["subtitles"]) {
   const output = await transcribe({
     inputPath: wav,
@@ -55,14 +61,20 @@ export async function transcribeClip(wav: string, opts: Config["subtitles"]) {
     printOutput: false,
     splitOnWord: true,
   });
+  const sounds = output.transcription
+    .filter((item) => SOUND_MARK.test(item.text) && !/BLANK_AUDIO/i.test(item.text))
+    .map((item) => ({ startMs: item.offsets.from, endMs: item.offsets.to, text: item.text.trim() }));
   // Segment-level filtering: a hallucinated phrase is a whole segment.
   output.transcription = output.transcription.filter(
     (item) => !HALLUCINATIONS.some((re) => re.test(item.text)),
   );
-  return toCaptions({ whisperCppOutput: output }).captions.filter(
-    // Non-speech markers like [музыка], (смеётся), [BLANK_AUDIO].
-    (c) => c.text.trim() !== "" && !/^\s*[[(*].*[\])*]\s*$/.test(c.text),
-  );
+  const captions: Caption[] = [];
+  for (const c of toCaptions({ whisperCppOutput: output }).captions) {
+    if (c.text.trim() === "") continue;
+    if (/^\s*[[(*].*[\])*]\s*$/.test(c.text)) sounds.push({ startMs: c.startMs, endMs: c.endMs, text: c.text.trim() });
+    else captions.push(c);
+  }
+  return { captions, sounds };
 }
 
 const escapeAss = (text: string) =>
@@ -127,7 +139,7 @@ export function momentTitle(captions: Caption[], atMs: number, maxWords = 7, max
   return (kept.length < words.length ? `${text}...` : text).toUpperCase();
 }
 
-type Page = { text: string; startMs: number; endMs: number };
+type Page = { text: string; startMs: number; endMs: number; words: Caption[] };
 
 // Caption pages that read like phrases: a page ends at the end of a sentence,
 // at a pause, after a comma once it has a few words, or when it would no
@@ -152,9 +164,13 @@ export function captionPages(captions: Caption[], maxChars = 30): Page[] {
     const next = pages[i + 1]?.words[0].startMs ?? Infinity;
     const startMs = words[0].startMs;
     const endMs = Math.min(next, Math.max(words.at(-1)!.endMs + 600, startMs + 900));
-    return { text: words.map((w) => w.text.trim()).join(" "), startMs, endMs };
+    return { text: words.map((w) => w.text.trim()).join(" "), startMs, endMs, words };
   });
 }
+
+// ASS colours are &HAABBGGRR. The word being said is cyan and a bit bigger.
+const HIGHLIGHT = "{\\c&H00FFE500&\\fscx112\\fscy112}";
+const NORMAL = "{\\r}";
 
 // Captions go low on the game, centered, in white with a black outline.
 // The moment's name stays for the whole clip in big outlined capitals.
@@ -168,15 +184,31 @@ export function captionsToAss(
     title: string | null;
     // Default on; false = the title just appears, no pop.
     titleAnimation?: boolean;
+    // Default on: the word being said is highlighted, karaoke style.
+    highlight?: boolean;
     titleY: number;
   },
 ) {
   // Each phrase pops in slightly bigger than it settles.
   const pop = "{\\fscx88\\fscy88\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)}";
-  const lines = captionPages(captions).map(
-    (page) =>
-      `Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop}${escapeAss(page.text)}`,
-  );
+  const lines: string[] = [];
+  const highlight = opts.highlight !== false;
+  // Shorter pages with highlighting: two or three words at a time.
+  for (const page of captionPages(captions, highlight ? 22 : 30)) {
+    if (!highlight) {
+      lines.push(`Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop}${escapeAss(page.text)}`);
+      continue;
+    }
+    page.words.forEach((word, j) => {
+      const start = j === 0 ? page.startMs : word.startMs;
+      const end = j + 1 < page.words.length ? page.words[j + 1].startMs : page.endMs;
+      if (end <= start) return;
+      const text = page.words
+        .map((w, k) => (k === j ? `${HIGHLIGHT}${escapeAss(w.text.trim())}${NORMAL}` : escapeAss(w.text.trim())))
+        .join(" ");
+      lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,${j === 0 ? pop : ""}${text}`);
+    });
+  }
   if (opts.title) {
     // One quick pop at the start, then it stays still: movement all clip long distracts.
     const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;

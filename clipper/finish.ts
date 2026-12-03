@@ -1,9 +1,9 @@
-// Second pass over a cut clip: dead air out, a punch-in on the peak, the
-// peak teased up front, and the banner before everything.
+// Second pass over a cut clip: dead air out, a punch-in on the peak, and the
+// banner before everything.
 //
 // Each part is encoded on its own with identical settings and the parts are
 // joined without re-encoding: one filter graph with several parts holds the
-// whole clip in memory while the first parts play (gigabytes at 1080x1920).
+// whole clip in memory while the first part plays (gigabytes at 1080x1920).
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { OUT_H, OUT_W } from "./layout.ts";
@@ -49,7 +49,6 @@ export async function finishClip(opts: {
   out: string;
   keep: [number, number][];
   peakMs: number;
-  hook: boolean;
   punch: boolean;
   banner: string | null;
   bannerSeconds: number;
@@ -68,7 +67,6 @@ export async function finishClip(opts: {
     .filter(([a, b]) => b - a > 0.2);
   const mainLen = keep.reduce((n, [a, b]) => n + b - a, 0);
   const peak = Math.min(mainLen - 0.5, mapTime(keep.map(([a, b]) => [a * 1000, b * 1000]), opts.peakMs) / 1000);
-  const useHook = opts.hook && mainLen >= 15;
   const parts: string[] = [];
 
   try {
@@ -99,30 +97,6 @@ export async function finishClip(opts: {
       opts.log(`баннер в начале: ${seconds.toFixed(1)} с`);
     }
 
-    if (useHook) {
-      // The peak's surroundings are never cut, so original time works here.
-      const peakAt = Math.min(bodyLen - 0.5, opts.peakMs / 1000);
-      const h0 = Math.max(0, peakAt - 1);
-      const len = Math.min(2.6, bodyLen - h0);
-      const fade = `fade=t=out:st=${(len - 0.2).toFixed(2)}:d=0.2`;
-      const file = `${base}.hook.mp4`;
-      await encode(
-        [
-          "-ss", h0.toFixed(2), "-t", len.toFixed(2), "-i", opts.body,
-          ...(info.audio ? [] : silence(len)),
-          "-filter_complex",
-          `[0:v]setpts=PTS-STARTPTS,${VF}[h0];` +
-            `${punch(opts.punch, "[h0]", "h1", peakAt - h0 - 0.3, len)};` +
-            `[h1]${fade}:color=white[v];` +
-            `[${info.audio ? 0 : 1}:a]asetpts=PTS-STARTPTS,${AF},a${fade}[a]`,
-          "-map", "[v]", "-map", "[a]",
-        ],
-        file,
-      );
-      parts.push(file);
-      opts.log(`крючок: начинаю с пика (${h0.toFixed(1)}-${(h0 + len).toFixed(1)} с), потом весь клип`);
-    }
-
     const file = `${base}.main.mp4`;
     const n = keep.length;
     const src = info.audio ? "0:a" : "1:a";
@@ -144,9 +118,8 @@ export async function finishClip(opts: {
         ...(info.audio ? [] : silence(bodyLen)),
         "-filter_complex",
         `${chains.join(";")};${joined}` +
-          `${jv}${VF}[m0];${punch(opts.punch, "[m0]", "m1", peak - 0.3, peak + 1.6)};` +
-          `[m1]${useHook ? "fade=t=in:st=0:d=0.25:color=white" : "null"}[v];` +
-          `${ja}anull${useHook ? ",afade=t=in:st=0:d=0.15" : ""}[a]`,
+          `${jv}${VF}[m0];${punch(opts.punch, "[m0]", "v", peak - 0.3, peak + 1.6)};` +
+          `${ja}anull[a]`,
         "-map", "[v]", "-map", "[a]",
       ],
       file,

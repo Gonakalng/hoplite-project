@@ -61,7 +61,11 @@ test("ASS has the title for the whole clip and boxed captions", () => {
   // Springs in, then sits at its place for the whole clip.
   assert.match(ass, /Dialogue: 1,0:00:00\.00,0:00:35\.00,Title,,0,0,0,,\{\\an5\\pos\(540,800\)\\fscx70[^}]*\}НАЗВАНИЕ МОМЕНТА/);
   assert.match(ass, /Style: Caption,Russo One,56,.*,1,5,2,2,90,90,/);
-  assert.match(ass, /Caption,,0,0,0,,\{\\fscx88[^}]*\}Привет/);
+  // The page pops in with its first word highlighted, then the highlight moves on.
+  assert.match(ass, /Caption,,0,0,0,,\{\\fscx88[^}]*\}\{\\c&H00FFE500&[^}]*\}Привет\{\\r\} всем,/);
+  assert.match(ass, /Caption,,0,0,0,,Привет \{\\c&H00FFE500&[^}]*\}всем,\{\\r\}/);
+  const plain = captionsToAss(speech(1000, "Привет всем"), { font: "Russo One", fontSize: 56, height: 1920, durationMs: 5000, title: null, highlight: false, titleY: 800 });
+  assert.match(plain, /Caption,,0,0,0,,\{\\fscx88[^}]*\}Привет всем\n/);
   const still = captionsToAss([], { font: "Russo One", fontSize: 56, height: 1920, durationMs: 35000, title: "СТОИТ", titleAnimation: false, titleY: 800 });
   assert.match(still, /Title,,0,0,0,,\{\\an5\\pos\(540,800\)\}СТОИТ/);
 });

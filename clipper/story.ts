@@ -1,13 +1,18 @@
 // Turns a raw stretch of stream into something people watch to the end:
-// finds the peak of the moment from chat, sound and speech, starts the clip
-// shortly before it, ends once the reaction dies down, drops dead air, and
-// names the clip after what made the moment.
+// scores every second by what the user asked to look for (laughter, chat,
+// shouts, exclamations, shots and hits, loudness), cuts tightly around the
+// best second, drops dead air, and names the clip from the streamer's words.
 import type { Caption } from "@remotion/captions";
+import { DEFAULT_FOCUS, type Focus } from "./config.ts";
 import { momentTitle, type Sentence, sentences } from "./subtitles.ts";
 
 // All times are in ms from the start of the recorded window.
 export type ChatLine = { atMs: number; text: string };
 export type Loudness = { atMs: number; db: number };
+// Non-speech marks Whisper hears: "(смеётся)", "[крики]", "*выстрел*".
+export type Sound = { startMs: number; endMs: number; text: string };
+// Loudness of the window's audio in short frames, from the speech track.
+export type AudioFrames = { stepMs: number; db: number[] };
 export type Mood = "laugh" | "hype" | "fail" | "shock";
 
 export type EditPlan = {
@@ -19,6 +24,8 @@ export type EditPlan = {
   mood: Mood | null;
   // How strong the peak is compared with the rest of the window.
   score: number;
+  // What made the peak, strongest first, for the log.
+  reasons: string[];
 };
 
 const MOODS: Record<Mood, RegExp> = {
@@ -27,11 +34,17 @@ const MOODS: Record<Mood, RegExp> = {
   fail: /(^|\s)f(\s|$)|rip|рип|кринж|cringe|позор|провал|ауч|sadge|pepehands|💀|😭/i,
   shock: /\?{2,}|wtf|омг|omg|o_o|чт[оё]\s*$|капец|жесть|офиг|обалд|😱|monka/i,
 };
+const LAUGH_WORD = /^(а?х[аы]){2,}|^ахах|^хах|^хи-?хи|^хе-?хе|^пф+/i;
+const LAUGH_SOUND = /смех|сме[её]т|хохо|хихи|laugh/i;
+const SHOUT_SOUND = /крик|крич|ор[её]т|визг|scream|shout/i;
+const HIT_SOUND = /выстрел|стрельб|взрыв|удар|бах|бум|gunshot|explosion|shot/i;
 
 // Words that carry emotion in a streamer's line.
 const EXCITED =
-  /^(блин|блять|бля|капец|жесть|вау|офигеть|обалдеть|нет|да|ахаха|ахах|хаха|стоп|подожди|чего|что|как|серьёзно|серьезно|невозможно|ужас|кошмар|ура|давай|го|бежим|беги|помогите|мама|господи|боже|пиздец|ебать|охренеть|нифига|лол|имба|клатч|победа|проиграл|умер|убили|сдох)$/i;
-const FILLER = /^(ну|да|так|это|вот|короче|типа|ага|угу|ладно|окей|ок|а|и)$/i;
+  /^(блин|блять|бля|сука|капец|жесть|вау|офигеть|обалдеть|нет|да|стоп|подожди|чего|что|как|серьёзно|серьезно|невозможно|ужас|кошмар|ура|давай|го|бежим|беги|помогите|мама|господи|боже|пиздец|ебать|охренеть|нифига|лол|имба|клатч|победа|проиграл|умер|убили|сдох|нахуй|хуйня)$/i;
+// Openers and fillers that add nothing to a title.
+const FILLER = /^(ну|да|так|это|вот|короче|типа|ага|угу|ладно|окей|ок|а|и|слушай|смотри|смотрите|блин|значит|в общем|кстати|просто)$/i;
+const OPENERS = /^(я так (скажу|понял|думаю)|я считаю|как бы|в общем|так сказать|честно говоря|если честно)\s*,?\s*/i;
 
 const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}-]/gu, "");
 
@@ -63,102 +76,205 @@ export function chatMood(chat: ChatLine[], fromMs: number, toMs: number): Mood |
   return best && best.count >= 3 && best.count >= lines.length * 0.2 ? best.mood : null;
 }
 
-// Per second: how much is going on. Chat reacts a few seconds after what
-// caused it, so chat is moved back by its usual lag.
-export function interestCurve(opts: { windowMs: number; captions: Caption[]; chat: ChatLine[]; loudness: Loudness[] }) {
-  const n = Math.max(1, Math.ceil(opts.windowMs / 1000));
-  const chat = new Array<number>(n).fill(0);
-  const CHAT_LAG = 3;
-  for (const line of opts.chat) {
-    const i = Math.floor(line.atMs / 1000) - CHAT_LAG;
-    if (i < 0 || i >= n) continue;
-    const reaction = Object.values(MOODS).some((re) => re.test(line.text));
-    chat[i] += reaction ? 1.5 : 1;
+// Loudness of 16-bit mono PCM in frames of `stepMs`, in dB.
+export function pcmFrames(pcm: Int16Array, sampleRate: number, stepMs = 100): AudioFrames {
+  const size = Math.max(1, Math.round((sampleRate * stepMs) / 1000));
+  const db: number[] = [];
+  for (let start = 0; start < pcm.length; start += size) {
+    let sum = 0;
+    const end = Math.min(pcm.length, start + size);
+    for (let i = start; i < end; i++) sum += pcm[i] * pcm[i];
+    const rms = Math.sqrt(sum / Math.max(1, end - start)) / 32768;
+    db.push(rms > 0 ? 20 * Math.log10(rms) : -100);
   }
-  const chatUsual = median(chat) + 1;
-
-  const loud = new Array<number>(n).fill(NaN);
-  for (const l of opts.loudness) {
-    const i = Math.floor(l.atMs / 1000);
-    if (i >= 0 && i < n) loud[i] = l.db;
-  }
-  // Segments are a couple of seconds long: fill the seconds between them.
-  for (let i = 0, last = NaN; i < n; i++) loud[i] = Number.isFinite(loud[i]) ? (last = loud[i]) : last;
-  const loudUsual = median(loud);
-
-  const speech = new Array<number>(n).fill(0);
-  for (const word of opts.captions) {
-    const i = Math.floor(word.startMs / 1000);
-    if (i < 0 || i >= n) continue;
-    const text = word.text.trim();
-    if (/[!?]/.test(text)) speech[i] += 0.4;
-    if (EXCITED.test(clean(text))) speech[i] += 0.3;
-    if (text.length > 2 && text === text.toUpperCase() && /\p{L}/u.test(text)) speech[i] += 0.3;
-  }
-
-  const raw = chat.map(
-    (c, i) => c / chatUsual + (Number.isFinite(loud[i]) ? Math.max(0, loud[i] - loudUsual) / 4 : 0) + speech[i],
-  );
-  return { curve: smooth(raw, 1), loud, loudUsual, chat, chatUsual };
+  return { stepMs, db };
 }
 
-export function planEdit(opts: {
+type Inputs = {
   windowMs: number;
-  // The trigger, as the detector saw it.
-  atMs: number;
   captions: Caption[];
   chat: ChatLine[];
   loudness: Loudness[];
-  maxSeconds: number;
-  smart: boolean;
-}): EditPlan {
+  sounds?: Sound[];
+  audio?: AudioFrames | null;
+  focus?: Focus;
+};
+
+const KINDS = ["laugh", "chat", "shouts", "exclamations", "hits", "loudness"] as const;
+const KIND_NAMES: Record<(typeof KINDS)[number], string> = {
+  laugh: "смех",
+  chat: "чат",
+  shouts: "крики",
+  exclamations: "восклицания",
+  hits: "выстрелы и удары",
+  loudness: "громкость",
+};
+
+// Per second: how much of each kind of moment there is, and the weighted sum.
+// Chat reacts a few seconds after what caused it, so chat is moved back by
+// its usual lag.
+export function interestCurve(opts: Inputs) {
+  const n = Math.max(1, Math.ceil(opts.windowMs / 1000));
+  const focus = opts.focus ?? DEFAULT_FOCUS;
+  const zero = () => new Array<number>(n).fill(0);
+  const parts = { laugh: zero(), chat: zero(), shouts: zero(), exclamations: zero(), hits: zero(), loudness: zero() };
+  const at = (ms: number) => Math.floor(ms / 1000);
+  const add = (kind: keyof typeof parts, ms: number, value: number) => {
+    const i = at(ms);
+    if (i >= 0 && i < n) parts[kind][i] += value;
+  };
+
+  const CHAT_LAG = 3000;
+  const chatCount = zero();
+  for (const line of opts.chat) {
+    const i = at(line.atMs - CHAT_LAG);
+    if (i < 0 || i >= n) continue;
+    chatCount[i]++;
+  }
+  const chatUsual = median(chatCount) + 1;
+  const chatLaugh = zero();
+  for (const line of opts.chat) {
+    const i = at(line.atMs - CHAT_LAG);
+    if (i >= 0 && i < n && MOODS.laugh.test(line.text)) chatLaugh[i]++;
+  }
+  for (let i = 0; i < n; i++) {
+    parts.chat[i] = Math.min(4, Math.max(0, chatCount[i] / chatUsual - 1));
+    parts.laugh[i] += Math.min(3, chatLaugh[i] / chatUsual);
+  }
+
+  // Loudness: the window's own audio when there is one, else the stream's
+  // per-segment loudness.
+  const loud = new Array<number>(n).fill(NaN);
+  if (opts.audio?.db.length) {
+    const per = Math.round(1000 / opts.audio.stepMs);
+    for (let i = 0; i < n; i++) {
+      const frames = opts.audio.db.slice(i * per, (i + 1) * per);
+      if (frames.length) loud[i] = 10 * Math.log10(frames.reduce((s, d) => s + 10 ** (d / 10), 0) / frames.length);
+    }
+  } else {
+    for (const l of opts.loudness) {
+      const i = at(l.atMs);
+      if (i >= 0 && i < n) loud[i] = l.db;
+    }
+    for (let i = 0, last = NaN; i < n; i++) loud[i] = Number.isFinite(loud[i]) ? (last = loud[i]) : last;
+  }
+  const loudUsual = median(loud);
+  for (let i = 0; i < n; i++) if (Number.isFinite(loud[i])) parts.loudness[i] = Math.min(4, Math.max(0, loud[i] - loudUsual - 3) / 4);
+
+  // Shots and hits: a sudden jump in loudness. Shouts: loud for half a
+  // second or more.
+  if (opts.audio?.db.length) {
+    const { db, stepMs } = opts.audio;
+    const usual = median(db);
+    let run = 0;
+    for (let k = 0; k < db.length; k++) {
+      const before = Math.min(...db.slice(Math.max(0, k - 4), k), Infinity);
+      // A hit dies away within a few frames; speech after a pause goes on.
+      const after = Math.max(...db.slice(k + 2, k + 5), -Infinity);
+      if (k >= 2 && db[k] - db[k - 1] >= 10 && db[k] - before >= 14 && db[k] >= usual + 10 && db[k] - after >= 6) {
+        add("hits", k * stepMs, 1.5);
+        k += 2;
+        run = 0;
+        continue;
+      }
+      run = db[k] >= usual + 12 ? run + 1 : 0;
+      if (run >= Math.round(500 / stepMs)) add("shouts", k * stepMs, stepMs / 300);
+    }
+    for (let i = 0; i < n; i++) {
+      parts.hits[i] = Math.min(4, parts.hits[i]);
+      parts.shouts[i] = Math.min(4, parts.shouts[i]);
+    }
+  }
+
+  for (const s of opts.sounds ?? []) {
+    for (let ms = s.startMs; ms < Math.max(s.endMs, s.startMs + 1); ms += 1000) {
+      if (LAUGH_SOUND.test(s.text)) add("laugh", ms, 2);
+      if (SHOUT_SOUND.test(s.text)) add("shouts", ms, 2);
+      if (HIT_SOUND.test(s.text)) add("hits", ms, 2);
+    }
+  }
+
+  for (const word of opts.captions) {
+    const text = word.text.trim();
+    const bare = clean(text);
+    if (LAUGH_WORD.test(bare)) add("laugh", word.startMs, 1.5);
+    if (/!/.test(text)) add("exclamations", word.startMs, 1);
+    if (/\?!|!\?/.test(text)) add("exclamations", word.startMs, 0.5);
+    if (EXCITED.test(bare)) add("exclamations", word.startMs, 0.6);
+    if (text.length > 2 && text === text.toUpperCase() && /\p{L}/u.test(text)) add("shouts", word.startMs, 0.5);
+  }
+  for (let i = 0; i < n; i++) parts.exclamations[i] = Math.min(3, parts.exclamations[i]);
+
+  const raw = Array.from({ length: n }, (_, i) => KINDS.reduce((sum, k) => sum + (focus[k] / 5) * parts[k][i], 0));
+  return { curve: smooth(raw, 1), parts, loud, loudUsual, chatCount, chatUsual };
+}
+
+export function planEdit(
+  opts: Inputs & {
+    // The trigger, as the detector saw it.
+    atMs: number;
+    minSeconds?: number;
+    maxSeconds: number;
+    smart: boolean;
+  },
+): EditPlan {
   const { windowMs, captions } = opts;
-  const { curve, loud, loudUsual, chat, chatUsual } = interestCurve(opts);
+  const { curve, parts, loud, loudUsual, chatCount, chatUsual } = interestCurve(opts);
   const n = curve.length;
 
   // The peak: the most intense second from a little before the trigger on.
-  const lo = Math.max(0, Math.floor(opts.atMs / 1000) - 8);
+  const lo = Math.max(0, Math.floor(opts.atMs / 1000) - 10);
   let peak = Math.min(n - 1, Math.max(0, Math.floor(opts.atMs / 1000)));
   for (let i = lo; i < n; i++) if (curve[i] > curve[peak]) peak = i;
   const peakMs = peak * 1000 + 500;
   const usual = median(curve) || 0.1;
   const score = Math.round((curve[peak] / usual) * 10) / 10;
   const mood = chatMood(opts.chat, peakMs - 2000, peakMs + 12_000);
+  const focus = opts.focus ?? DEFAULT_FOCUS;
+  const reasons = KINDS.map((k) => {
+    let v = 0;
+    for (let i = Math.max(0, peak - 1); i <= Math.min(n - 1, peak + 1); i++) v += parts[k][i];
+    return { k, v: v * focus[k] };
+  })
+    .filter((r) => r.v > 0.5)
+    .sort((a, b) => b.v - a.v)
+    .map((r) => KIND_NAMES[r.k]);
 
-  if (!opts.smart) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score };
+  if (!opts.smart) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score, reasons };
 
-  // Start: a phrase beginning 10-25 s before the peak, closest to 15 s, so
-  // the viewer sees what the reaction is about, not just the reaction.
+  const minMs = Math.max(5, opts.minSeconds ?? 10) * 1000;
+  // Start: the start of a phrase 4-12 s before the peak, closest to 7 s:
+  // enough to see what it's about, not enough to get bored.
   const phrases = sentences(captions);
-  const target = peakMs - 15_000;
-  const starts = phrases.map((s) => s.startMs).filter((ms) => ms >= peakMs - 25_000 && ms <= peakMs - 10_000);
+  const target = peakMs - 7_000;
+  const starts = phrases.map((s) => s.startMs).filter((ms) => ms >= peakMs - 12_000 && ms <= peakMs - 4_000);
   let startMs = starts.length
-    ? starts.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a)) - 250
+    ? starts.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a)) - 200
     : target;
   const cutWord = captions.find((w) => w.startMs <= startMs && w.endMs >= startMs);
-  if (cutWord) startMs = cutWord.startMs - 250;
+  if (cutWord) startMs = cutWord.startMs - 200;
   startMs = Math.max(0, startMs);
 
-  // End: once the reaction has calmed down for 2 s, after the line being said.
+  // End: once the reaction has calmed down, after the line being said.
   let endMs = windowMs;
-  for (let i = peak + 3; i < n - 1; i++) {
+  for (let i = peak + 2; i < n - 1; i++) {
     if (curve[i] < curve[peak] * 0.35 && curve[i + 1] < curve[peak] * 0.35) {
-      endMs = (i + 1) * 1000 + 500;
+      endMs = i * 1000 + 800;
       break;
     }
   }
-  const phraseAtEnd = phrases.find((s) => s.startMs < endMs && s.endMs > endMs);
-  if (phraseAtEnd) endMs = phraseAtEnd.endMs + 400;
+  const phraseAtEnd = phrases.find((s) => s.startMs < endMs && s.endMs > endMs && s.endMs - endMs < 4000);
+  if (phraseAtEnd) endMs = phraseAtEnd.endMs + 300;
   endMs = Math.min(windowMs, endMs, startMs + opts.maxSeconds * 1000);
-  // Too short to make sense of: give it room, mostly before the peak.
-  const MIN_MS = 20_000;
-  if (endMs - startMs < MIN_MS) {
-    startMs = Math.max(0, endMs - MIN_MS);
-    endMs = Math.min(windowMs, startMs + MIN_MS);
+  // Too short to make sense of: more setup first, then more after.
+  if (endMs - startMs < minMs) {
+    startMs = Math.max(0, Math.min(startMs, endMs - minMs));
+    endMs = Math.min(windowMs, Math.max(endMs, startMs + minMs));
   }
 
-  // Dead air: over 2 s with nobody talking, a quiet stream and a quiet chat.
-  // Only when there is speech to go by, and never right around the peak.
+  // Dead air: over 1.2 s with nobody talking and nothing happening, never
+  // right around the peak. Cutting it gives the quick jump cuts of clip
+  // channels.
   const keep: [number, number][] = [];
   let from = startMs;
   if (captions.length) {
@@ -167,25 +283,23 @@ export function planEdit(opts: {
     for (let i = 0; i < marks.length - 1; i++) {
       let [a, b] = [marks[i], marks[i + 1]];
       if (words.some((w) => w.startMs < b && w.endMs > a)) continue;
-      // The run-up to the peak stays whole.
-      if (b > peakMs - 3000 && a < peakMs + 3000) {
-        if (a < peakMs - 3000) b = peakMs - 3000;
-        else if (b > peakMs + 3000) a = peakMs + 3000;
+      if (b > peakMs - 2500 && a < peakMs + 2500) {
+        if (a < peakMs - 2500) b = peakMs - 2500;
+        else if (b > peakMs + 2500) a = peakMs + 2500;
         else continue;
       }
-      if (b - a < 2000) continue;
+      if (b - a < 1200) continue;
       let quiet = true;
       for (let s = Math.floor(a / 1000); s < Math.ceil(b / 1000); s++) {
-        if ((chat[s] ?? 0) > chatUsual || loud[s] > loudUsual + 2) quiet = false;
+        if (chatCount[s] > chatUsual * 1.5 || loud[s] > loudUsual + 4 || parts.hits[s] > 0 || parts.laugh[s] > 0) quiet = false;
       }
       if (!quiet) continue;
-      // Keep a breath on both sides so it doesn't feel chopped.
-      keep.push([from, a + 250]);
-      from = b - 250;
+      keep.push([from, a + 150]);
+      from = b - 150;
     }
   }
   keep.push([from, endMs]);
-  return { startMs, endMs, peakMs, keep: keep.filter(([a, b]) => b - a > 300), mood, score };
+  return { startMs, endMs, peakMs, keep: keep.filter(([a, b]) => b - a > 300), mood, score, reasons };
 }
 
 // Where `ms` of the original lands once the gaps are cut out.
@@ -197,6 +311,35 @@ export function mapTime(keep: [number, number][], ms: number) {
     out += b - a;
   }
   return out;
+}
+
+// A phrase as a title: no openers and fillers at the ends, no trailing commas.
+function trimPhrase(text: string) {
+  let t = text.replace(/\s+/g, " ").trim().replace(OPENERS, "");
+  let words = t.split(" ").filter(Boolean);
+  while (words.length > 1 && FILLER.test(clean(words[0]))) words = words.slice(1);
+  while (words.length > 1 && FILLER.test(clean(words.at(-1)!))) words = words.slice(0, -1);
+  t = words.join(" ").replace(/^[,.;:—-]+\s*/, "").replace(/[,;:—-]+$/, "");
+  return t;
+}
+
+// Short candidates from a sentence: its clauses and neighbouring clause
+// pairs, so "Я так скажу, хуйня, не отсылка, блять" offers "хуйня, не отсылка".
+function candidates(s: Sentence) {
+  const clauses = s.text.split(/(?<=[,;:—])\s+/).map((c) => c.trim()).filter(Boolean);
+  const out = new Set<string>([s.text]);
+  for (let i = 0; i < clauses.length; i++) {
+    out.add(clauses[i]);
+    if (i + 1 < clauses.length) out.add(`${clauses[i]} ${clauses[i + 1]}`);
+    if (i + 2 < clauses.length) out.add(`${clauses[i]} ${clauses[i + 1]} ${clauses[i + 2]}`);
+  }
+  // A question or exclamation keeps its mark even when cut from the end.
+  const mark = /[!?]+$/.exec(s.text.trim())?.[0] ?? "";
+  return [...out].map((c) => {
+    let t = trimPhrase(c);
+    if (mark && !/[!?]$/.test(t) && s.text.trim().endsWith(c.trim())) t += mark;
+    return t;
+  });
 }
 
 function fit(text: string, maxChars = 30) {
@@ -212,47 +355,57 @@ function fit(text: string, maxChars = 30) {
   return (kept.length < words.length ? `${short}...` : short).toUpperCase();
 }
 
-// The line that made the moment: said just before the peak, loud, emotional,
-// short, and followed by chat going off.
-export function storyTitle(opts: {
-  captions: Caption[];
-  chat: ChatLine[];
-  loudness: Loudness[];
-  peakMs: number;
-  mood: Mood | null;
-  windowMs: number;
-}): { title: string | null; why: string } {
-  const { loud, loudUsual, chat, chatUsual } = interestCurve(opts);
-  let best: { s: Sentence; score: number } | null = null;
+// The words that made the moment: a short, whole, emotional phrase the
+// streamer said just before the peak, followed by chat going off. Only the
+// streamer's own words: chat memes read as random text to someone who wasn't
+// watching the stream.
+export function storyTitle(opts: Inputs & { peakMs: number; mood: Mood | null }): { title: string | null; why: string } {
+  const { loud, loudUsual, chatCount, chatUsual } = interestCurve(opts);
+  let best: { text: string; score: number } | null = null;
   for (const s of sentences(opts.captions)) {
-    const words = s.text.split(/\s+/).map(clean).filter(Boolean);
-    if (words.length < 2) continue;
     if (s.endMs < opts.peakMs - 15_000 || s.startMs > opts.peakMs + 5_000) continue;
-    let score = 0;
+    let base = 0;
     // Before the peak is the cause; after it, the reaction.
     const distance = s.endMs <= opts.peakMs ? (opts.peakMs - s.endMs) / 1000 : (s.startMs - opts.peakMs) / 700;
-    score -= Math.max(0, distance) / 4;
-    // Chat going off in the seconds after the line (chat lag is built in).
+    base -= Math.max(0, distance) / 4;
     let after = 0;
-    for (let i = Math.floor(s.endMs / 1000) - 1; i <= Math.floor(s.endMs / 1000) + 4; i++) after += chat[i] ?? 0;
-    score += Math.min(4, after / 6 / chatUsual);
+    for (let i = Math.floor(s.endMs / 1000) - 1; i <= Math.floor(s.endMs / 1000) + 4; i++) after += chatCount[i] ?? 0;
+    base += Math.min(4, after / 6 / chatUsual);
     let db = -Infinity;
     for (let i = Math.floor(s.startMs / 1000); i <= Math.floor(s.endMs / 1000); i++) if (loud[i] > db) db = loud[i];
-    if (Number.isFinite(db)) score += Math.min(3, Math.max(0, db - loudUsual) / 4);
-    score += Math.min(3, words.filter((w) => EXCITED.test(w)).length * 1.5);
-    if (/!/.test(s.text)) score += 1.5;
-    if (/\?/.test(s.text)) score += 1;
-    if (words.some((w, i) => w.length > 1 && w === words[i + 1])) score += 1;
-    if (words.length >= 3 && words.length <= 8) score += 2;
-    if (words.length > 12) score -= 2;
-    if (words.every((w) => FILLER.test(w))) score -= 4;
-    if (!best || score > best.score) best = { s, score };
+    if (Number.isFinite(db)) base += Math.min(3, Math.max(0, db - loudUsual) / 4);
+    for (const text of candidates(s)) {
+      const words = text.split(/\s+/).map(clean).filter(Boolean);
+      if (words.length < 2 || text.length > 32) continue;
+      let score = base;
+      score += Math.min(3, words.filter((w) => EXCITED.test(w)).length * 1.5);
+      if (/!/.test(text)) score += 1.5;
+      if (/\?/.test(text)) score += 1.5;
+      if (words.some((w, i) => w.length > 1 && w === words[i + 1])) score += 1;
+      // Two to five words read at a glance, like clip-channel titles.
+      score += words.length <= 5 ? 2 : words.length <= 7 ? 0.5 : -1;
+      if (words.every((w) => FILLER.test(w))) score -= 4;
+      if (!best || score > best.score) best = { text, score };
+    }
   }
-  // Only the streamer's own words: chat memes and stock phrases read as
-  // random text to someone who wasn't watching the stream.
-  if (best && best.score >= 1) return { title: fit(best.s.text), why: "самая яркая фраза стримера в момент" };
+  if (best && best.score >= 1) return { title: fit(best.text), why: "самая яркая фраза стримера в момент" };
   const nearest = momentTitle(opts.captions, opts.peakMs);
   return { title: nearest, why: nearest ? "фраза стримера рядом с моментом" : "в момент никто не говорил" };
+}
+
+// Swear words, for "Закрывать мат": matched on the start of a word or on
+// roots that turn up inside words ("нахуй", "заебал").
+const SWEAR = /^(бля|бляд|ебл|ебан|ебат|еби|ёб|ебу|ебн|сук[аио]|сучк|муда|мудак|пидор|пидр|залуп|шлюх|гандон|долбо|далба)|ху[йеёяию]|пизд|[ауоыи]еб|ъеб/i;
+
+export function isSwear(word: string) {
+  const w = clean(word);
+  // "страхуй", "психуй" are not swears.
+  return w.length >= 3 && SWEAR.test(w) && !/страху|психу/.test(w);
+}
+
+// "блять" -> "б****", keeping punctuation.
+export function maskSwears(text: string) {
+  return text.replace(/[\p{L}-]+/gu, (w) => (isSwear(w) ? w[0] + "*".repeat(w.length - 1) : w));
 }
 
 // With an OpenAI key in .env, a language model reads what was said and what

@@ -28,15 +28,24 @@ export const CHANNEL_SETTINGS = [
   "clip.image",
   "clip.webcamZoom",
   "clip.title",
+  "clip.titleText",
   "clip.titleAnimation",
   "clip.preRollSeconds",
   "clip.postRollSeconds",
+  "clip.minSeconds",
   "clip.maxSeconds",
   "clip.banner",
   "clip.bannerSeconds",
-  "clip.hook",
   "clip.smartCut",
+  "clip.focus.laugh",
+  "clip.focus.chat",
+  "clip.focus.shouts",
+  "clip.focus.exclamations",
+  "clip.focus.hits",
+  "clip.focus.loudness",
   "subtitles.enabled",
+  "subtitles.highlight",
+  "subtitles.censor",
   "subtitles.fontSize",
   "subtitles.language",
   "detector.cooldownSeconds",
@@ -47,6 +56,10 @@ export const CHANNEL_SETTINGS = [
   "detector.audio.enabled",
   "detector.audio.thresholdDb",
 ] as const;
+
+// How much each kind of moment counts when choosing what to cut, 0-10.
+export type Focus = { laugh: number; chat: number; shouts: number; exclamations: number; hits: number; loudness: number };
+export const DEFAULT_FOCUS: Focus = { laugh: 6, chat: 5, shouts: 5, exclamations: 4, hits: 4, loudness: 3 };
 
 export type Privacy = "private" | "unlisted" | "public";
 // "Only me" is the only choice until TikTok audits the app.
@@ -68,6 +81,8 @@ export type Config = {
     postRollSeconds: number;
     // While the surge goes on the clip keeps growing, up to this long.
     maxSeconds: number;
+    // The edit never makes a clip shorter than this.
+    minSeconds: number;
     // "auto": webcam on top and game below when a webcam is found;
     // "blur": always the whole frame over a blurred background;
     // "image": `image` on top instead of a webcam, game below.
@@ -76,6 +91,8 @@ export type Config = {
     image: string;
     // Name of the moment between webcam and game, taken from what was said.
     title: boolean;
+    // One caption for every clip instead of the streamer's words; "" = pick it.
+    titleText: string;
     // Title pops in at the start; off = it just appears and stays still.
     titleAnimation: boolean;
     // How much closer than the whole webcam to show the faces; 1 = whole webcam.
@@ -84,13 +101,17 @@ export type Config = {
     banner: string;
     // How long the banner shows; a longer banner video is cut to this.
     bannerSeconds: number;
-    // Open with 2-3 s of the clip's peak, then play the clip from its start.
-    hook: boolean;
     // Start close to the action, end once the reaction dies down, drop pauses.
     smartCut: boolean;
+    // What makes a moment worth clipping, 0-10 each.
+    focus: Focus;
   };
   subtitles: {
     enabled: boolean;
+    // The word being said is highlighted, karaoke style.
+    highlight: boolean;
+    // Swear words are beeped and shown as "б****".
+    censor: boolean;
     // Bigger models hear better but transcribe slower: base, small, medium, large-v3.
     model: WhisperModel;
     language: Language;
@@ -142,8 +163,8 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 25, postRollSeconds: 10, maxSeconds: 120, layout: "auto", image: "", title: true, titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, hook: false, smartCut: true },
-  subtitles: { enabled: true, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, minSeconds: 10, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, focus: { ...DEFAULT_FOCUS } },
+  subtitles: { enabled: true, highlight: true, censor: false, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
     sustainSeconds: 4,
@@ -263,19 +284,30 @@ export function normalizeConfig(input: unknown): Config {
     clip: {
       preRollSeconds: num(c.clip.preRollSeconds, d.clip.preRollSeconds, 3, 120),
       postRollSeconds: num(c.clip.postRollSeconds, d.clip.postRollSeconds, 0, 60),
-      maxSeconds: num(c.clip.maxSeconds, d.clip.maxSeconds, 15, 180),
+      maxSeconds: num(c.clip.maxSeconds, d.clip.maxSeconds, 10, 180),
+      minSeconds: Math.min(num(c.clip.minSeconds, d.clip.minSeconds, 5, 60), num(c.clip.maxSeconds, d.clip.maxSeconds, 10, 180)),
       layout: oneOf(c.clip.layout, ["auto", "blur", "image"], d.clip.layout),
       image: imageName(c.clip.image),
       title: bool(c.clip.title, d.clip.title),
+      titleText: str(c.clip.titleText, d.clip.titleText, 60).trim(),
       titleAnimation: bool(c.clip.titleAnimation, d.clip.titleAnimation),
       webcamZoom: num(c.clip.webcamZoom, d.clip.webcamZoom, 1, 3),
       banner: imageName(c.clip.banner),
       bannerSeconds: num(c.clip.bannerSeconds, d.clip.bannerSeconds, 1, 10),
-      hook: bool(c.clip.hook, d.clip.hook),
       smartCut: bool(c.clip.smartCut, d.clip.smartCut),
+      focus: {
+        laugh: num(c.clip.focus?.laugh, d.clip.focus.laugh, 0, 10),
+        chat: num(c.clip.focus?.chat, d.clip.focus.chat, 0, 10),
+        shouts: num(c.clip.focus?.shouts, d.clip.focus.shouts, 0, 10),
+        exclamations: num(c.clip.focus?.exclamations, d.clip.focus.exclamations, 0, 10),
+        hits: num(c.clip.focus?.hits, d.clip.focus.hits, 0, 10),
+        loudness: num(c.clip.focus?.loudness, d.clip.focus.loudness, 0, 10),
+      },
     },
     subtitles: {
       enabled: bool(c.subtitles.enabled, d.subtitles.enabled),
+      highlight: bool(c.subtitles.highlight, d.subtitles.highlight),
+      censor: bool(c.subtitles.censor, d.subtitles.censor),
       model: oneOf(c.subtitles.model, WHISPER_MODELS, d.subtitles.model as (typeof WHISPER_MODELS)[number]),
       language: oneOf(c.subtitles.language, LANGUAGES, d.subtitles.language as (typeof LANGUAGES)[number]),
       font: str(c.subtitles.font, d.subtitles.font, 100),
