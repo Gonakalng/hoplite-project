@@ -135,7 +135,7 @@ test("chat memes never become the title; without speech there is none", () => {
 
 // The bratishkinoff clip: a remark, then chat spams "УВОЛЕН". The title is
 // the short punchy part of what he said, whole, without "...".
-test("a long line gives its punchiest whole clause as the title", () => {
+test("the title says what happened: a whole phrase of four or more words, not a bare exclamation", () => {
   const captions = [
     ...speech(5_000, "Смотрите, тут отсылка к старой серии."),
     ...speech(16_000, "Я так скажу, хуйня, не отсылка, блять."),
@@ -144,8 +144,19 @@ test("a long line gives its punchiest whole clause as the title", () => {
   const chat = chatBurst(60_000, 17_000, "УВОЛЕН", 40);
   const plan = planEdit({ windowMs: 60_000, atMs: 20_000, captions, chat, loudness: [], maxSeconds: 60, smart: true });
   const { title } = storyTitle({ windowMs: 60_000, captions, chat, loudness: [], peakMs: plan.peakMs, mood: plan.mood });
-  assert.ok(title && !title.includes("...") && title.split(" ").length <= 5, title ?? "null");
-  assert.match(title!, /ОТСЫЛКА/);
+  assert.ok(title && !title.includes("...") && title.length <= 44, title ?? "null");
+  assert.ok(title!.split(" ").length >= 4, title!);
+  assert.match(title!, /ОТСЫЛКА|ПОГОДУ ТУМАН/);
+  // Exclamations alone don't win over a line that says what's going on.
+  const story = storyTitle({
+    windowMs: 40_000,
+    captions: [...speech(14_000, "Блять, капец!"), ...speech(17_000, "Он прыгнул прямо с крыши на машину!")],
+    chat: chatBurst(40_000, 18_000, "ахахах"),
+    loudness: [],
+    peakMs: 20_000,
+    mood: "laugh",
+  });
+  assert.equal(story.title, "ОН ПРЫГНУЛ ПРЯМО С КРЫШИ НА МАШИНУ!");
 });
 
 test("swears are found inside words and masked", () => {

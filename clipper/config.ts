@@ -37,6 +37,7 @@ export const CHANNEL_SETTINGS = [
   "clip.banner",
   "clip.bannerSeconds",
   "clip.smartCut",
+  "clip.punchIn",
   "clip.focus.laugh",
   "clip.focus.chat",
   "clip.focus.shouts",
@@ -103,6 +104,8 @@ export type Config = {
     bannerSeconds: number;
     // Start close to the action, end once the reaction dies down, drop pauses.
     smartCut: boolean;
+    // A quick zoom on the whole frame at the peak.
+    punchIn: boolean;
     // What makes a moment worth clipping, 0-10 each.
     focus: Focus;
   };
@@ -163,7 +166,7 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 25, postRollSeconds: 10, minSeconds: 10, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, focus: { ...DEFAULT_FOCUS } },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, minSeconds: 10, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
   subtitles: { enabled: true, highlight: true, censor: false, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
@@ -295,6 +298,7 @@ export function normalizeConfig(input: unknown): Config {
       banner: imageName(c.clip.banner),
       bannerSeconds: num(c.clip.bannerSeconds, d.clip.bannerSeconds, 1, 10),
       smartCut: bool(c.clip.smartCut, d.clip.smartCut),
+      punchIn: bool(c.clip.punchIn, d.clip.punchIn),
       focus: {
         laugh: num(c.clip.focus?.laugh, d.clip.focus.laugh, 0, 10),
         chat: num(c.clip.focus?.chat, d.clip.focus.chat, 0, 10),

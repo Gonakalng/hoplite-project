@@ -44,7 +44,7 @@ const EXCITED =
   /^(блин|блять|бля|сука|капец|жесть|вау|офигеть|обалдеть|нет|да|стоп|подожди|чего|что|как|серьёзно|серьезно|невозможно|ужас|кошмар|ура|давай|го|бежим|беги|помогите|мама|господи|боже|пиздец|ебать|охренеть|нифига|лол|имба|клатч|победа|проиграл|умер|убили|сдох|нахуй|хуйня)$/i;
 // Openers and fillers that add nothing to a title.
 const FILLER = /^(ну|да|так|это|вот|короче|типа|ага|угу|ладно|окей|ок|а|и|слушай|смотри|смотрите|блин|значит|в общем|кстати|просто)$/i;
-const OPENERS = /^(я так (скажу|понял|думаю)|я считаю|как бы|в общем|так сказать|честно говоря|если честно)\s*,?\s*/i;
+const OPENERS = /^(я (вам |тебе )?так (скажу|понял|думаю)|я считаю|как бы|в общем|так сказать|честно говоря|если честно)\s*,?\s*/i;
 
 const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}-]/gu, "");
 
@@ -342,10 +342,13 @@ function candidates(s: Sentence) {
   });
 }
 
+// Up to about three lines at title size: long enough to say what happened.
+const TITLE_CHARS = 44;
+
 function fit(text: string, maxChars = 30) {
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const kept: string[] = [];
-  for (const word of words.slice(0, 7)) {
+  for (const word of words.slice(0, 9)) {
     if (kept.length && [...kept, word].join(" ").replace(/[.,;:!?…—-]+$/, "").length > maxChars) break;
     kept.push(word);
   }
@@ -376,20 +379,23 @@ export function storyTitle(opts: Inputs & { peakMs: number; mood: Mood | null })
     if (Number.isFinite(db)) base += Math.min(3, Math.max(0, db - loudUsual) / 4);
     for (const text of candidates(s)) {
       const words = text.split(/\s+/).map(clean).filter(Boolean);
-      if (words.length < 2 || text.length > 32) continue;
+      if (words.length < 2 || text.length > TITLE_CHARS) continue;
       let score = base;
-      score += Math.min(3, words.filter((w) => EXCITED.test(w)).length * 1.5);
-      if (/!/.test(text)) score += 1.5;
+      score += Math.min(2, words.filter((w) => EXCITED.test(w)).length * 1);
+      if (/!/.test(text)) score += 1;
       if (/\?/.test(text)) score += 1.5;
-      if (words.some((w, i) => w.length > 1 && w === words[i + 1])) score += 1;
-      // Two to five words read at a glance, like clip-channel titles.
-      score += words.length <= 5 ? 2 : words.length <= 7 ? 0.5 : -1;
+      if (words.some((w, i) => w.length > 1 && w === words[i + 1])) score += 0.5;
+      // Words that tell what happened, not just how he felt about it.
+      const content = words.filter((w) => w.length >= 4 && !FILLER.test(w) && !EXCITED.test(w) && !isSwear(w));
+      score += Math.min(3.5, content.length * 0.8);
+      // Four to eight words say what's going on and still read at a glance.
+      score += words.length >= 4 && words.length <= 8 ? 2 : words.length === 3 ? 0.5 : words.length <= 2 ? -1.5 : -0.5;
       if (words.every((w) => FILLER.test(w))) score -= 4;
       if (!best || score > best.score) best = { text, score };
     }
   }
-  if (best && best.score >= 1) return { title: fit(best.text), why: "самая яркая фраза стримера в момент" };
-  const nearest = momentTitle(opts.captions, opts.peakMs);
+  if (best && best.score >= 1) return { title: fit(best.text, TITLE_CHARS), why: "самая яркая фраза стримера в момент" };
+  const nearest = momentTitle(opts.captions, opts.peakMs, 9, TITLE_CHARS);
   return { title: nearest, why: nearest ? "фраза стримера рядом с моментом" : "в момент никто не говорил" };
 }
 

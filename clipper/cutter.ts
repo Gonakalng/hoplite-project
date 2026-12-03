@@ -258,7 +258,7 @@ export async function cutClip(
         out: opts.out,
         keep: plan.keep.map(([a, b]) => [shift(a), shift(b)]),
         peakMs: shift(plan.peakMs),
-        punch: config.clip.smartCut,
+        punch: config.clip.smartCut && config.clip.punchIn,
         banner,
         bannerSeconds: config.clip.bannerSeconds,
         log,

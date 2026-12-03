@@ -209,15 +209,17 @@ export function captionsToAss(
       lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,${j === 0 ? pop : ""}${text}`);
     });
   }
+  const titleSize = Math.round(opts.fontSize * 1.3);
   if (opts.title) {
     // One quick pop at the start, then it stays still: movement all clip long distracts.
     const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
+    // A long title gets smaller letters so it stays within three lines.
+    const size = opts.title.length > 26 ? `\\fs${Math.round(titleSize * Math.max(0.7, 26 / opts.title.length))}` : "";
     const spring = opts.titleAnimation === false ? "" : "\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)";
     lines.unshift(
-      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${spring}}${escapeAss(opts.title)}`,
+      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${size}${spring}}${escapeAss(opts.title)}`,
     );
   }
-  const titleSize = Math.round(opts.fontSize * 1.3);
   return [
     "[Script Info]",
     "ScriptType: v4.00+",
