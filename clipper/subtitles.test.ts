@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
-import { captionPages, captionsToAss, momentTitle } from "./subtitles.ts";
+import { captionPages, captionsToAss, momentTitle, splitTitle } from "./subtitles.ts";
 
 // Words spaced 300 ms apart, as Whisper returns them: leading space, punctuation attached.
 function speech(startMs: number, text: string): Caption[] {
@@ -56,6 +56,7 @@ test("ASS has the title for the whole clip and boxed captions", () => {
     height: 1920,
     durationMs: 35000,
     title: "НАЗВАНИЕ {МОМЕНТА}",
+    titleStyle: "yellow",
     titleY: 800,
   });
   // Springs in, then sits at its place for the whole clip.
@@ -66,6 +67,23 @@ test("ASS has the title for the whole clip and boxed captions", () => {
   assert.match(ass, /Caption,,0,0,0,,Привет \{\\c&H00FFE500&[^}]*\}всем,\{\\r\}/);
   const plain = captionsToAss(speech(1000, "Привет всем"), { font: "Russo One", fontSize: 56, height: 1920, durationMs: 5000, title: null, highlight: false, titleY: 800 });
   assert.match(plain, /Caption,,0,0,0,,\{\\fscx88[^}]*\}Привет всем\n/);
-  const still = captionsToAss([], { font: "Russo One", fontSize: 56, height: 1920, durationMs: 35000, title: "СТОИТ", titleAnimation: false, titleY: 800 });
+  const still = captionsToAss([], { font: "Russo One", fontSize: 56, height: 1920, durationMs: 35000, title: "СТОИТ", titleAnimation: false, titleStyle: "yellow", titleY: 800 });
   assert.match(still, /Title,,0,0,0,,\{\\an5\\pos\(540,800\)\}СТОИТ/);
+});
+
+test("by default the title is two lines under the seam: green, then white", () => {
+  const ass = captionsToAss([], {
+    font: "Russo One",
+    fontSize: 78,
+    height: 1920,
+    durationMs: 20000,
+    title: "ОСЛЕПИЛ 19 ПРОТИВНИКОВ ЗА РАУНД",
+    titleBelow: true,
+    titleY: 700,
+  });
+  assert.match(ass, /Style: TitleDuo,Rubik Black,94,.*,0,1,0,0,/);
+  assert.match(ass, /TitleDuo,,0,0,0,,\{\\an8\\pos\(540,726\)\\fs94\\c&H0014FF39&[^}]*\}ОСЛЕПИЛ 19 ПРОТИВНИКОВ\n/);
+  assert.match(ass, /TitleDuo,,0,0,0,,\{\\an8\\pos\(540,818\)\\fs94\\c&H00FFFFFF&[^}]*\}ЗА РАУНД\n/);
+  assert.deepEqual(splitTitle("ХУЙНЯ, НЕ ОТСЫЛКА, БЛЯТЬ"), ["ХУЙНЯ, НЕ ОТСЫЛКА,", "БЛЯТЬ"]);
+  assert.deepEqual(splitTitle("КЛАТЧ ГОДА"), ["КЛАТЧ ГОДА", ""]);
 });

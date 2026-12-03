@@ -207,6 +207,8 @@ export async function cutClip(
         title,
         titleAnimation: config.clip.titleAnimation,
         highlight: config.subtitles.highlight,
+        titleStyle: config.clip.titleStyle,
+        titleBelow: layout.kind === "split" || layout.kind === "image",
         titleY: titleY(layout),
       }),
     );
@@ -310,6 +312,8 @@ export async function previewFrame(opts: Source & { out: string }) {
       durationMs: 60_000,
       title: config.clip.title ? "А ЗДЕСЬ БУДЕТ НАЗВАНИЕ МОМЕНТА" : null,
       titleAnimation: config.clip.titleAnimation,
+      titleStyle: config.clip.titleStyle,
+      titleBelow: layout.kind === "split" || layout.kind === "image",
       titleY: titleY(layout),
     }),
   );

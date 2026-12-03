@@ -188,6 +188,13 @@
               <span>Одна надпись для всех клипов<small>пусто — программа выбирает фразу сама для каждого клипа</small></span>
               <input type="text" maxlength="60" data-path="clip.titleText" data-default="" placeholder="например: ЛУЧШЕЕ СО СТРИМА" autocomplete="off" />
             </label>
+            <label class="row">
+              <span>Стиль надписи</span>
+              <select data-path="clip.titleStyle" data-default="duo">
+                <option value="duo">Под вебкой: зелёная и белая строки</option>
+                <option value="yellow">На стыке: одна жёлтая строка</option>
+              </select>
+            </label>
             <label class="row check">
               <input type="checkbox" data-path="clip.titleAnimation" data-default="true" />
               <span>Анимация надписи <small>коротко «выпрыгивает» в начале клипа; без галочки просто стоит на месте</small></span>

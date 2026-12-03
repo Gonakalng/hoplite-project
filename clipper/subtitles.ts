@@ -186,6 +186,10 @@ export function captionsToAss(
     titleAnimation?: boolean;
     // Default on: the word being said is highlighted, karaoke style.
     highlight?: boolean;
+    // Default "duo": two-colour title under the seam.
+    titleStyle?: "duo" | "yellow";
+    // The title hangs below titleY (the webcam/game seam) instead of centring on it.
+    titleBelow?: boolean;
     titleY: number;
   },
 ) {
@@ -210,22 +214,39 @@ export function captionsToAss(
     });
   }
   const titleSize = Math.round(opts.fontSize * 1.3);
+  const duo = opts.titleStyle !== "yellow";
+  const duoSize = Math.round(opts.fontSize * 1.2);
   if (opts.title) {
-    // One quick pop at the start, then it stays still: movement all clip long distracts.
-    const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
-    // A long title gets smaller letters so it stays within three lines.
-    const size = opts.title.length > 26 ? `\\fs${Math.round(titleSize * Math.max(0.7, 26 / opts.title.length))}` : "";
     const spring = opts.titleAnimation === false ? "" : "\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)";
-    lines.unshift(
-      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${size}${spring}}${escapeAss(opts.title)}`,
-    );
+    // The duo style is condensed and tall, so its pop scales back to that shape.
+    const duoSpring = opts.titleAnimation === false ? "" : "\\fscx57\\fscy83\\t(0,160,\\fscx87\\fscy125)\\t(160,260,\\fscx82\\fscy118)";
+    if (duo) {
+      // Two lines hanging just under the seam: green, then white, set as two
+      // events so the lines can sit tighter than the font's own spacing.
+      const [first, second] = splitTitle(opts.title);
+      const longest = Math.max(first.length, second.length);
+      const fs = Math.round(duoSize * Math.min(1, Math.max(0.68, DUO_LINE / longest)));
+      const top = opts.titleBelow ? opts.titleY + 26 : opts.titleY - fs;
+      const line = (text: string, y: number, colour: string) =>
+        `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},TitleDuo,,0,0,0,,{\\an8\\pos(${OUT_W / 2},${y})\\fs${fs}\\c${colour}${duoSpring}}${escapeAss(text)}`;
+      if (second) lines.unshift(line(second, Math.round(top + fs * 0.98), "&H00FFFFFF&"));
+      lines.unshift(line(first, top, DUO_GREEN));
+    } else {
+      // One quick pop at the start, then it stays still: movement all clip long distracts.
+      const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
+      // A long title gets smaller letters so it stays within three lines.
+      const size = opts.title.length > 26 ? `\\fs${Math.round(titleSize * Math.max(0.7, 26 / opts.title.length))}` : "";
+      lines.unshift(
+        `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${size}${spring}}${escapeAss(opts.title)}`,
+      );
+    }
   }
   return [
     "[Script Info]",
     "ScriptType: v4.00+",
     `PlayResX: ${OUT_W}`,
     `PlayResY: ${opts.height}`,
-    "WrapStyle: 0",
+    "WrapStyle: 2",
     "ScaledBorderAndShadow: yes",
     "",
     "[V4+ Styles]",
@@ -235,12 +256,42 @@ export function captionsToAss(
     `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(opts.fontSize / 12))},${Math.max(1, Math.round(opts.fontSize / 28))},2,90,90,${Math.round(opts.height * 0.24)},1`,
     // ASS colours are &HAABBGGRR: yellow title, as on stream-clip channels.
     `Style: Title,${opts.font},${titleSize},&H0000E5FF,&H0000E5FF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,${Math.round(titleSize / 11)},${Math.round(titleSize / 25)},5,50,50,0,1`,
+    // Heavy italic with a thick black outline, as on CS2 clip channels.
+    `Style: TitleDuo,${DUO_FONT},${duoSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H99000000,0,1,0,0,82,118,0,0,1,${Math.round(duoSize / 11)},${Math.round(duoSize / 24)},8,30,30,0,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ...lines,
     "",
   ].join("\n");
+}
+
+const DUO_FONT = "Rubik Black";
+const DUO_GREEN = "&H0014FF39&";
+// Characters per line before the letters get smaller.
+const DUO_LINE = 22;
+
+// A title as two lines of about equal length, broken between words; a short
+// one stays on one line.
+export function splitTitle(title: string): [string, string] {
+  const words = title.trim().split(/\s+/);
+  if (title.length <= 16 || words.length < 2) return [title.trim(), ""];
+  let best = 1;
+  let bestDiff = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const a = words.slice(0, i).join(" ").length;
+    const b = words.slice(i).join(" ").length;
+    const last = words[i - 1];
+    // A longer first line reads better, as on clip channels; break after a
+    // comma when there is one, never right after "не", "в", "и".
+    const diff =
+      Math.abs(a - b) + (b > a ? 6 : 0) + (/[,;:!?—]$/.test(last) ? -4 : 0) + (last.replace(/\P{L}/gu, "").length <= 2 ? 4 : 0);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = i;
+    }
+  }
+  return [words.slice(0, best).join(" "), words.slice(best).join(" ")];
 }
 
 export const writeAss = (file: string, content: string) => writeFile(file, content, "utf8");

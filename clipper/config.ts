@@ -30,6 +30,7 @@ export const CHANNEL_SETTINGS = [
   "clip.title",
   "clip.titleText",
   "clip.titleAnimation",
+  "clip.titleStyle",
   "clip.preRollSeconds",
   "clip.postRollSeconds",
   "clip.minSeconds",
@@ -96,6 +97,9 @@ export type Config = {
     titleText: string;
     // Title pops in at the start; off = it just appears and stays still.
     titleAnimation: boolean;
+    // "duo": under the seam, green first line and white second, heavy italic;
+    // "yellow": one yellow line on the seam.
+    titleStyle: "duo" | "yellow";
     // How much closer than the whole webcam to show the faces; 1 = whole webcam.
     webcamZoom: number;
     // Picture or video in <workDir>/images shown before every clip; "" = none.
@@ -166,7 +170,7 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 25, postRollSeconds: 10, minSeconds: 10, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
+  clip: { preRollSeconds: 25, postRollSeconds: 10, minSeconds: 10, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, titleStyle: "duo", webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
   subtitles: { enabled: true, highlight: true, censor: false, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
@@ -294,6 +298,7 @@ export function normalizeConfig(input: unknown): Config {
       title: bool(c.clip.title, d.clip.title),
       titleText: str(c.clip.titleText, d.clip.titleText, 60).trim(),
       titleAnimation: bool(c.clip.titleAnimation, d.clip.titleAnimation),
+      titleStyle: oneOf(c.clip.titleStyle, ["duo", "yellow"], d.clip.titleStyle),
       webcamZoom: num(c.clip.webcamZoom, d.clip.webcamZoom, 1, 3),
       banner: imageName(c.clip.banner),
       bannerSeconds: num(c.clip.bannerSeconds, d.clip.bannerSeconds, 1, 10),
