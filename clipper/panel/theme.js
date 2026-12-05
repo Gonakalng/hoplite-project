@@ -13,7 +13,7 @@ const pop = document.getElementById("theme-pop");
 const picker = document.getElementById("theme-picker");
 const cards = [...pop.querySelectorAll(".theme-card")];
 
-const current = () => root.dataset.theme || "studio";
+const current = () => root.dataset.theme || "arcade";
 
 function save(theme) {
   try {
