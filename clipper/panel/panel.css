@@ -456,3 +456,24 @@ legend + .own-row { border-top: 0; }
   .add { flex-direction: column; }
   .add .primary { flex: auto; }
 }
+
+/* Something works badly (e.g. speech recognition): shown above every tab. */
+.warn-banner { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; border: 1px solid #f2b84b; background: rgb(242 184 75 / 0.14); color: var(--text); font-size: 14px; line-height: 1.45; }
+.warn-banner[hidden] { display: none; }
+.warn-banner b { color: #f2b84b; font-size: 18px; line-height: 1.1; }
+
+/* What happened to this streamer's moments. */
+.tally { display: grid; gap: 6px; margin: 2px 0 4px; padding: 10px 12px; border-radius: 10px; background: rgb(0 0 0 / 0.22); border: 1px solid rgb(255 255 255 / 0.08); font-size: 12.5px; }
+.tally[hidden] { display: none; }
+.tally-nums { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); }
+.tally-nums b { color: var(--text); font-size: 14px; }
+.tally-last { color: var(--text); opacity: 0.85; line-height: 1.4; }
+
+/* How moments are chosen, and the quick presets. */
+.howto ol { margin: 4px 0 10px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.45; font-size: 13.5px; }
+.howto ol b { color: var(--text); }
+.presets-title { margin: 6px 0 8px; font-weight: 700; }
+.presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.preset { display: grid; gap: 3px; text-align: left; padding: 12px 14px; height: auto; white-space: normal; }
+.preset small { opacity: 0.75; font-weight: 400; }
+.preset.on { outline: 2px solid var(--accent); outline-offset: 1px; }

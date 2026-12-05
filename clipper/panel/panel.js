@@ -94,6 +94,9 @@ function renderStatus() {
     : setup.ready
       ? `Слежу за каналами: ${state.channels.length}, в эфире: ${live}`
       : setup.message;
+  const warning = $("#warning");
+  warning.hidden = !setup.warning;
+  $("span", warning).textContent = setup.warning ?? "";
 }
 
 // Channels -------------------------------------------------------------------
@@ -121,6 +124,7 @@ function channelCard(name) {
       <div class="meter loud"><span></span><div class="bar"><i></i></div></div>
     </div>
     <div class="clipping" hidden><span class="snip" aria-hidden="true">✂</span><span></span></div>
+    <div class="tally" hidden><div class="tally-nums"></div><div class="tally-last"></div></div>
     <div class="preview" hidden></div>
     <div class="actions">
       <button class="primary clip-now"><span class="sc" aria-hidden="true">✂</span> Клип сейчас</button>
@@ -216,6 +220,22 @@ function renderChannels() {
         : "Громкость: поиск по звуку выключен";
       $(".bar", loud).classList.toggle("hot", above >= thresholdDb);
       $(".bar i", loud).style.width = `${Math.max(0, Math.min(100, (above / thresholdDb) * 100))}%`;
+    }
+
+    const tally = $(".tally", card);
+    tally.hidden = !ch.counts;
+    if (ch.counts) {
+      const { found, weak, made, dropped } = ch.counts;
+      const n = (v, label) => `<span><b>${v}</b> ${label}</span>`;
+      $(".tally-nums", tally).innerHTML =
+        n(found, "моментов найдено") + n(weak, "слабых пропущено") + n(dropped, "убрано в отборе") + n(made - dropped, "клипов");
+      $(".tally-last", tally).textContent = ch.lastDecision
+        ? `${timeOf(new Date(ch.lastDecision.at).toISOString())}: ${ch.lastDecision.text}`
+        : found === 0
+          ? ch.state === "live"
+            ? "Пока ни одного всплеска: чат и звук не поднимались выше порога. Если так долго — выберите «Побольше клипов» в настройках"
+            : "Ждёт эфира"
+          : "Оцениваю первый момент...";
     }
 
     const clipping = $(".clipping", card);
@@ -510,6 +530,38 @@ form.addEventListener("input", () => {
   updateOutputs();
   $("#dirty").hidden = false;
 });
+
+// Ready-made sets of the settings that decide how many and which moments
+// become clips; the rest of the form stays as it is.
+const PRESETS = {
+  best: {
+    "select.enabled": true, "select.roundMinutes": 15, "select.bestPerRound": 1, "select.minScore": 5.5, "select.publishScore": 7.5,
+    "detector.chat.multiplier": 4, "detector.chat.minMessages": 20, "detector.audio.thresholdDb": 12, "detector.sustainSeconds": 4,
+    "clip.minSeconds": 15, "clip.maxSeconds": 50, "clip.smartCut": true,
+  },
+  balance: {
+    "select.enabled": true, "select.roundMinutes": 10, "select.bestPerRound": 2, "select.minScore": 4, "select.publishScore": 7,
+    "detector.chat.multiplier": 3, "detector.chat.minMessages": 15, "detector.audio.thresholdDb": 10, "detector.sustainSeconds": 4,
+    "clip.minSeconds": 10, "clip.maxSeconds": 60, "clip.smartCut": true,
+  },
+  many: {
+    "select.enabled": true, "select.roundMinutes": 10, "select.bestPerRound": 4, "select.minScore": 3, "select.publishScore": 6.5,
+    "detector.chat.multiplier": 2.2, "detector.chat.minMessages": 8, "detector.audio.thresholdDb": 7, "detector.sustainSeconds": 2,
+    "clip.minSeconds": 10, "clip.maxSeconds": 60, "clip.smartCut": true,
+  },
+};
+for (const button of form.querySelectorAll(".preset")) {
+  button.addEventListener("click", () => {
+    for (const [path, value] of Object.entries(PRESETS[button.dataset.preset])) {
+      const field = form.querySelector(`[data-path="${path}"]`);
+      if (field) writeField(field, value);
+    }
+    for (const b of form.querySelectorAll(".preset")) b.classList.toggle("on", b === button);
+    updateOutputs();
+    $("#dirty").hidden = false;
+    toast("Готово. Нажмите «Сохранить», чтобы применить");
+  });
+}
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const settings = readSettings();

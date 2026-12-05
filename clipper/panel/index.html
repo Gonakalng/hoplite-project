@@ -139,6 +139,7 @@
     </header>
 
     <main>
+      <div class="warn-banner" id="warning" role="alert" hidden><b>⚠</b><span></span></div>
       <section id="tab-channels" class="tab">
         <form id="add-channel" class="add">
           <input name="url" placeholder="Ссылка на канал: twitch.tv/имя, youtube.com/@имя/live, kick.com/имя" autocomplete="off" required />
@@ -161,6 +162,21 @@
 
       <section id="tab-settings" class="tab" hidden>
         <form id="settings" class="settings">
+          <fieldset class="howto">
+            <legend>Как выбираются моменты</legend>
+            <ol>
+              <li><b>Ищу всплеск.</b> Чат пишет в несколько раз больше обычного или звук резко громче обычного — это кандидат.</li>
+              <li><b>Оцениваю от 0 до 10.</b> Распознаю речь стримера: говорит, кричит, смеётся — выше; молчит, шумит только игра — ниже. Чат, который смеётся или в шоке, тоже поднимает оценку. Если включена нейросеть, она читает речь и чат и ставит свою оценку.</li>
+              <li><b>Режу по фразам.</b> Клип начинается с фразы за 4–12 секунд до пика и заканчивается, когда реакция стихла. Длина зависит от момента, но не меньше «Самого короткого» и не больше «Самого длинного» клипа.</li>
+              <li><b>Оставляю лучшие.</b> Слабые моменты не монтирую вообще, остальные раз в N минут сравниваю и оставляю лучшие.</li>
+            </ol>
+            <p class="presets-title">Быстрая настройка — нажмите и сохраните:</p>
+            <div class="presets">
+              <button type="button" class="ghost preset" data-preset="best"><b>Только лучшее</b><small>1–2 клипа за 15 минут, строгий отбор</small></button>
+              <button type="button" class="ghost preset" data-preset="balance"><b>Баланс</b><small>как по умолчанию</small></button>
+              <button type="button" class="ghost preset" data-preset="many"><b>Побольше клипов</b><small>чаще срабатывает, мягче отбор</small></button>
+            </div>
+          </fieldset>
           <fieldset>
             <legend>Монтаж</legend>
             <label class="row">

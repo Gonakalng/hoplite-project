@@ -114,6 +114,8 @@ export async function cutClip(
     chat?: { at: number; text: string }[];
     loudness?: { at: number; db: number }[];
     onStage?: (stage: string) => void;
+    // Whether speech recognition worked: null, or why it failed.
+    onSpeech?: (error: string | null) => void;
   },
 ) {
   const { config, log } = opts;
@@ -140,9 +142,11 @@ export async function cutClip(
       const started = Date.now();
       ({ captions, sounds } = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles)));
       heard = true;
+      opts.onSpeech?.(null);
       log(`речь распознана: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
     } catch (error) {
       log(`речь не распознана: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
+      opts.onSpeech?.((error as Error).message);
     } finally {
       rmSync(path.join(cwd, wav), { force: true });
     }

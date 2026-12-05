@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
@@ -15,18 +16,84 @@ import { OUT_W } from "./layout.ts";
 // 1.5.5 is the release Remotion ships a Windows build for and that still
 // builds with plain `make` on Linux and macOS.
 const WHISPER_VERSION = "1.5.5";
-const whisperPath = path.join(root, "tools", "whisper.cpp");
+
+// whisper.cpp 1.5.5 on Windows opens files with ANSI paths, so a folder with
+// Cyrillic letters ("C:\Users\Вася\Desktop\...") makes every transcription
+// fail. There it lives, reads and writes in an ASCII-only folder instead.
+const nonAscii = (p: string) => /[^\x20-\x7e]/.test(p);
+const asciiBase = [process.env.PUBLIC, process.env.ProgramData, "C:\\Users\\Public"].find(
+  (p): p is string => typeof p === "string" && p !== "" && !nonAscii(p),
+);
+const whisperHome =
+  process.platform === "win32" && nonAscii(root) && asciiBase ? path.join(asciiBase, "egor-clipper") : root;
+const whisperPath = path.join(whisperHome, "tools", "whisper.cpp");
+// Copies of the audio being transcribed, and whisper's own output (Remotion
+// writes it to <cwd>/tmp).
+const whisperWork = path.join(whisperHome, "tools", "whisper-work");
 
 export const fontsDir = path.join(import.meta.dirname, "fonts");
 
 export async function ensureWhisper(model: WhisperModel) {
   const exe = path.join(whisperPath, process.platform === "win32" ? "main.exe" : "main");
   if (!existsSync(exe)) {
+    // An install cut short (window closed) leaves the folder without the
+    // program, and the installer skips a folder that exists.
+    rmSync(whisperPath, { recursive: true, force: true });
+    mkdirSync(path.dirname(whisperPath), { recursive: true });
     console.log("Устанавливаю whisper.cpp для субтитров (один раз, несколько минут)...");
     await installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false });
   }
   const { alreadyExisted } = await downloadWhisperModel({ model, folder: whisperPath, printOutput: false, onProgress: undefined });
   if (!alreadyExisted) console.log(`Скачал модель распознавания речи ${model}`);
+  mkdirSync(whisperWork, { recursive: true });
+  if (whisperHome !== root) {
+    // Remotion's transcribe() puts whisper's output under the current folder.
+    process.chdir(whisperHome);
+    console.log(`В пути к программе есть русские буквы: распознавание речи работает из ${whisperHome}`);
+  }
+}
+
+// Remotion spawns whisper without an error handler, so a program that can't
+// start (deleted, blocked by an antivirus) would crash the whole clipper.
+// Checked before each run instead, with a readable reason.
+const whisperExe = path.join(whisperPath, process.platform === "win32" ? "main.exe" : "main");
+function assertWhisperRuns() {
+  const result = spawnSync(whisperExe, ["--help"], { cwd: whisperPath, windowsHide: true, timeout: 30_000 });
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    throw new Error(
+      code === "ENOENT"
+        ? `нет программы ${whisperExe}: удалите папку ${whisperPath} и перезапустите, она скачается заново`
+        : `не запускается ${whisperExe} (${code ?? result.error.message}): возможно, её блокирует антивирус`,
+    );
+  }
+}
+
+// Runs whisper on a second of silence: an error here means every clip would
+// come out without captions or a title.
+export async function checkWhisper(opts: Config["subtitles"]) {
+  const wav = path.join(whisperWork, "check.wav");
+  const rate = 16000;
+  const data = Buffer.alloc(rate * 2);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "latin1");
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8, "latin1");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "latin1");
+  header.writeUInt32LE(data.length, 40);
+  writeFileSync(wav, Buffer.concat([header, data]));
+  try {
+    await transcribeClip(wav, opts);
+  } finally {
+    rmSync(wav, { force: true });
+  }
 }
 
 // Whisper "hears" these on silence or music; they come from the subtitles of
@@ -50,17 +117,28 @@ const SOUND_MARK = /^\s*[[(*][^\])*]*[\])*]?(\s*[[(*][^\])*]*[\])*]?)*\s*$/;
 // Speech as words, plus the non-speech marks Whisper heard (laughter,
 // shouting, shots), which help find the moment but never reach the screen.
 export async function transcribeClip(wav: string, opts: Config["subtitles"]) {
-  const output = await transcribe({
-    inputPath: wav,
-    whisperPath,
-    whisperCppVersion: WHISPER_VERSION,
-    model: opts.model,
-    modelFolder: whisperPath,
-    tokenLevelTimestamps: true,
-    language: opts.language,
-    printOutput: false,
-    splitOnWord: true,
-  });
+  assertWhisperRuns();
+  let input = wav;
+  if (whisperHome !== root && nonAscii(wav)) {
+    input = path.join(whisperWork, `${Date.now()}.wav`);
+    copyFileSync(wav, input);
+  }
+  let output: Awaited<ReturnType<typeof transcribe<true>>>;
+  try {
+    output = await transcribe({
+      inputPath: input,
+      whisperPath,
+      whisperCppVersion: WHISPER_VERSION,
+      model: opts.model,
+      modelFolder: whisperPath,
+      tokenLevelTimestamps: true,
+      language: opts.language,
+      printOutput: false,
+      splitOnWord: true,
+    });
+  } finally {
+    if (input !== wav) rmSync(input, { force: true });
+  }
   const sounds = output.transcription
     .filter((item) => SOUND_MARK.test(item.text) && !/BLANK_AUDIO/i.test(item.text))
     .map((item) => ({ startMs: item.offsets.from, endMs: item.offsets.to, text: item.text.trim() }));

@@ -18,7 +18,7 @@ import { cutClip, previewFrame } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
 import { pickBest } from "./judge.ts";
 import { meanVolume, Recorder } from "./recorder.ts";
-import { ensureWhisper } from "./subtitles.ts";
+import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
 import { tiktokConnected, uploadToTiktok } from "./tiktok.ts";
 import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
@@ -105,6 +105,13 @@ class ChannelRunner {
     return true;
   }
 
+  // What happened to the moments found since the program started, for the panel.
+  counts = { found: 0, weak: 0, made: 0, dropped: 0 };
+  lastDecision: { at: number; text: string } | null = null;
+  private decide(text: string) {
+    this.lastDecision = { at: Date.now(), text };
+  }
+
   // Moments found while a clip is being made wait here instead of being lost.
   private waiting: { trigger: Trigger; manual: boolean }[] = [];
   private roundStarted = Date.now();
@@ -120,6 +127,8 @@ class ChannelRunner {
     const { keep, drop } = pickBest(candidates, config.select.bestPerRound, config.select.minScore);
     for (const c of drop) {
       this.app.clips.remove(c.id);
+      this.counts.dropped++;
+      this.decide(`убрал «${c.title ?? "без названия"}» (оценка ${c.score}): были моменты лучше`);
       this.log(`отбор: убираю «${c.title ?? c.file}» (оценка ${c.score}), есть моменты лучше`);
     }
     for (const c of keep) {
@@ -155,6 +164,7 @@ class ChannelRunner {
     this.app.changed();
     try {
       this.log(`момент! ${trigger.reason}`);
+      this.counts.found++;
       const from = trigger.at - config.clip.preRollSeconds * 1000;
       const post = config.clip.postRollSeconds * 1000;
       const longest = from + config.clip.maxSeconds * 1000;
@@ -204,16 +214,21 @@ class ChannelRunner {
         loudness: this.detector.loudLog.filter((l) => l.at >= start && l.at <= end),
         log: this.log,
         channel: this.name,
+        onSpeech: (error) => this.app.speech(error),
         onStage: (stage) => {
           if (this.clipping) this.clipping.stage = stage;
           this.app.changed();
         },
       });
       if (result.rejected) {
+        this.counts.weak++;
+        this.decide(`пропустил слабый момент (оценка ${result.judgement.score} из 10${result.judgement.why.length ? `: ${result.judgement.why.join(", ")}` : ""})`);
         this.log(`момент слабый (оценка ${result.judgement.score} < ${config.select.minScore}), клип не делаю`);
         return;
       }
       const { title, layout, duration, judgement } = result;
+      this.counts.made++;
+      this.decide(`сделал клип «${title ?? "без названия"}»${judgement ? ` (оценка ${judgement.score})` : ""}`);
       // Found by the program: waits for the end of the round to be compared.
       const candidate = config.select.enabled && !manual;
       this.log(
@@ -289,6 +304,8 @@ class ChannelRunner {
       clipping: this.clipping,
       lastClipAt: this.lastClipAt,
       detector: this.config.detector,
+      counts: this.counts,
+      lastDecision: this.lastDecision,
     };
   }
 }
@@ -297,10 +314,12 @@ class ChannelRunner {
 export class ClipperApp {
   config: Config;
   tools: Tools | null = null;
-  setup: { ready: boolean; message: string; error: string | null } = {
+  // warning: something works badly but clips still get made (e.g. no speech recognition).
+  setup: { ready: boolean; message: string; error: string | null; warning: string | null } = {
     ready: false,
     message: "Готовлюсь к запуску...",
     error: null,
+    warning: null,
   };
   logs: LogLine[] = [];
   clips: ClipStore;
@@ -340,6 +359,18 @@ export class ClipperApp {
     for (const l of this.listeners) l({ type: "log", line });
   }
 
+  // Speech recognition failing silently gives clips without captions or a
+  // title, cut blind; the panel shows it until it works again.
+  speech(error: string | null) {
+    const warning = error
+      ? `Распознавание речи не работает, поэтому клипы выходят без субтитров и названия и режутся хуже. Причина: ${error.split("\n")[0].slice(0, 200)}`
+      : null;
+    if (warning === this.setup.warning) return;
+    this.setup.warning = warning;
+    if (warning) this.log(null, warning);
+    this.changed();
+  }
+
   private setStage(message: string) {
     this.setup.message = message;
     this.log(null, message);
@@ -355,6 +386,12 @@ export class ClipperApp {
       if (this.config.subtitles.enabled || this.config.clip.title) {
         this.setStage("Проверяю распознавание речи (в первый раз скачивается модель)...");
         await ensureWhisper(this.config.subtitles.model);
+        try {
+          await checkWhisper(this.config.subtitles);
+          this.log(null, "Распознавание речи работает");
+        } catch (error) {
+          this.speech((error as Error).message);
+        }
       }
       this.setup.ready = true;
       this.setStage("Готово, слежу за каналами");
@@ -557,6 +594,8 @@ export class ClipperApp {
           clipping: null,
           lastClipAt: null,
           detector: channelConfig(this.config, c).detector,
+          counts: null,
+          lastDecision: null,
         };
         return { ...status, settings: c.settings ?? {} };
       }),
