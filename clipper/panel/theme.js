@@ -4,7 +4,7 @@
 import { sfx } from "./fx.js";
 
 const KEY = "clipper-theme";
-const THEMES = ["blue", "manga", "neon", "light"];
+const THEMES = ["studio", "blue", "manga", "neon", "light"];
 const root = document.documentElement;
 const reduceQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -13,7 +13,7 @@ const pop = document.getElementById("theme-pop");
 const picker = document.getElementById("theme-picker");
 const cards = [...pop.querySelectorAll(".theme-card")];
 
-const current = () => root.dataset.theme || "blue";
+const current = () => root.dataset.theme || "studio";
 
 function save(theme) {
   try {

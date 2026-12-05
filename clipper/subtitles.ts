@@ -168,8 +168,9 @@ export function captionPages(captions: Caption[], maxChars = 30): Page[] {
   });
 }
 
-// ASS colours are &HAABBGGRR. The word being said is cyan and a bit bigger.
-const HIGHLIGHT = "{\\c&H00FFE500&\\fscx112\\fscy112}";
+// ASS colours are &HAABBGGRR. The word being said takes the title's colour
+// and gets a bit bigger, so captions and title read as one design.
+const highlightTag = (colour: string) => `{\\c${colour}\\fscx112\\fscy112}`;
 const NORMAL = "{\\r}";
 
 // Captions go low on the game, centered, in white with a black outline.
@@ -186,18 +187,23 @@ export function captionsToAss(
     titleAnimation?: boolean;
     // Default on: the word being said is highlighted, karaoke style.
     highlight?: boolean;
-    // Default "duo": two-colour title under the seam.
-    titleStyle?: "duo" | "yellow";
+    // Default "plate": two labels under the seam.
+    titleStyle?: "plate" | "duo" | "yellow";
     // The title hangs below titleY (the webcam/game seam) instead of centring on it.
     titleBelow?: boolean;
     titleY: number;
+    // Small "@channel" signature in the corner; "" or missing = none.
+    watermark?: string;
   },
 ) {
   // Each phrase pops in slightly bigger than it settles.
   const pop = "{\\fscx88\\fscy88\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)}";
   const lines: string[] = [];
   const highlight = opts.highlight !== false;
-  // Shorter pages with highlighting: two or three words at a time.
+  const style = opts.titleStyle ?? "plate";
+  const HIGHLIGHT = highlightTag(style === "yellow" ? "&H0000E5FF&" : DUO_GREEN);
+  // Shorter pages with highlighting: two or three words at a time, in
+  // capitals as on clip channels.
   for (const page of captionPages(captions, highlight ? 22 : 30)) {
     if (!highlight) {
       lines.push(`Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop}${escapeAss(page.text)}`);
@@ -208,15 +214,35 @@ export function captionsToAss(
       const end = j + 1 < page.words.length ? page.words[j + 1].startMs : page.endMs;
       if (end <= start) return;
       const text = page.words
-        .map((w, k) => (k === j ? `${HIGHLIGHT}${escapeAss(w.text.trim())}${NORMAL}` : escapeAss(w.text.trim())))
+        .map((w) => escapeAss(w.text.trim().toUpperCase()))
+        .map((w, k) => (k === j ? `${HIGHLIGHT}${w}${NORMAL}` : w))
         .join(" ");
       lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,${j === 0 ? pop : ""}${text}`);
     });
   }
   const titleSize = Math.round(opts.fontSize * 1.3);
-  const duo = opts.titleStyle !== "yellow";
+  const duo = style === "duo";
+  const plate = style === "plate";
   const duoSize = Math.round(opts.fontSize * 1.2);
-  if (opts.title) {
+  const plateSize = Math.round(opts.fontSize * 1.05);
+  const platePad = Math.round(plateSize * 0.24);
+  if (opts.title && plate) {
+    // Two labels hanging under the seam, slightly tilted: black on green,
+    // then white on black. Each line is its own event so the boxes can touch.
+    const [first, second] = splitTitle(opts.title);
+    const longest = Math.max(first.length, second.length);
+    const fs = Math.round(plateSize * Math.min(1, Math.max(0.66, PLATE_LINE / longest)));
+    const pad = Math.round(fs * 0.24);
+    const top = opts.titleBelow ? opts.titleY + pad + 30 : opts.titleY - fs * 2.3;
+    const spring = (delay: number) =>
+      opts.titleAnimation === false
+        ? ""
+        : `\\alpha&HFF&\\t(${delay},${delay + 1},\\alpha&H00&)\\fscx60\\fscy60\\t(${delay},${delay + 150},\\fscx98\\fscy116)\\t(${delay + 150},${delay + 250},\\fscx92\\fscy110)`;
+    const line = (text: string, y: number, style: string, delay: number) =>
+      `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},${style},,0,0,0,,{\\an8\\pos(${OUT_W / 2},${Math.round(y)})\\fs${fs}\\frz2${spring(delay)}}${escapeAss(text)}`;
+    if (second) lines.unshift(line(second, top + fs * 1.1 + pad * 1.5, "TitlePlateB", 90));
+    lines.unshift(line(first, top, "TitlePlateA", 0));
+  } else if (opts.title) {
     const spring = opts.titleAnimation === false ? "" : "\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)";
     // The duo style is condensed and tall, so its pop scales back to that shape.
     const duoSpring = opts.titleAnimation === false ? "" : "\\fscx57\\fscy83\\t(0,160,\\fscx87\\fscy125)\\t(160,260,\\fscx82\\fscy118)";
@@ -241,6 +267,12 @@ export function captionsToAss(
       );
     }
   }
+  if (opts.watermark) {
+    // Small, just under the captions: credits the streamer without covering anything.
+    lines.push(
+      `Dialogue: 2,${assTime(0)},${assTime(opts.durationMs)},Mark,,0,0,0,,{\\an8\\pos(${OUT_W / 2},${opts.height - Math.round(opts.height * 0.24) + 14})}${escapeAss(`@${opts.watermark.replace(/^@/, "")}`)}`,
+    );
+  }
   return [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -251,13 +283,18 @@ export function captionsToAss(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    // Classic TikTok captions: white with a thick black outline, centered low
-    // on the game, above TikTok's own caption and buttons.
-    `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(opts.fontSize / 12))},${Math.max(1, Math.round(opts.fontSize / 28))},2,90,90,${Math.round(opts.height * 0.24)},1`,
+    // Classic TikTok captions: white with a thick black outline and a soft
+    // drop shadow, centered low on the game, above TikTok's own caption and buttons.
+    `Style: Caption,${opts.font},${opts.fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,${Math.max(4, Math.round(opts.fontSize / 10))},${Math.max(2, Math.round(opts.fontSize / 20))},2,80,80,${Math.round(opts.height * 0.24)},1`,
     // ASS colours are &HAABBGGRR: yellow title, as on stream-clip channels.
     `Style: Title,${opts.font},${titleSize},&H0000E5FF,&H0000E5FF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,${Math.round(titleSize / 11)},${Math.round(titleSize / 25)},5,50,50,0,1`,
     // Heavy italic with a thick black outline, as on CS2 clip channels.
     `Style: TitleDuo,${DUO_FONT},${duoSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H99000000,0,1,0,0,82,118,0,0,1,${Math.round(duoSize / 11)},${Math.round(duoSize / 24)},8,30,30,0,1`,
+    // Labels: BorderStyle 3 fills a box in the outline colour, the outline
+    // width is the padding around the letters.
+    `Style: TitlePlateA,${DUO_FONT},${plateSize},&H00101010,&H00101010,${DUO_GREEN.slice(0, -1)},&H00000000,0,1,0,0,92,110,0,0,3,${platePad},0,8,30,30,0,1`,
+    `Style: TitlePlateB,${DUO_FONT},${plateSize},&H00FFFFFF,&H00FFFFFF,&H00101010,&H00000000,0,1,0,0,92,110,0,0,3,${platePad},0,8,30,30,0,1`,
+    `Style: Mark,${DUO_FONT},32,&H30FFFFFF,&H30FFFFFF,&H60000000,&H00000000,0,1,0,0,100,100,1,0,1,2,0,8,0,0,0,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -270,6 +307,8 @@ const DUO_FONT = "Rubik Black";
 const DUO_GREEN = "&H0014FF39&";
 // Characters per line before the letters get smaller.
 const DUO_LINE = 22;
+// Characters per plate line before the letters shrink.
+const PLATE_LINE = 18;
 
 // A title as two lines of about equal length, broken between words; a short
 // one stays on one line.

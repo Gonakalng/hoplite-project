@@ -8,10 +8,10 @@
     <script>
       // Apply the saved theme before the first paint, so there is no flash.
       (function () {
-        var theme = "blue";
+        var theme = "studio";
         try {
           var saved = window.localStorage.getItem("clipper-theme");
-          if (/^(blue|manga|neon|light)$/.test(saved)) theme = saved;
+          if (/^(studio|blue|manga|neon|light)$/.test(saved)) theme = saved;
         } catch (e) {}
         document.documentElement.dataset.theme = theme;
       })();
@@ -94,19 +94,23 @@
         <div class="theme-pop" id="theme-pop" role="radiogroup" aria-label="Оформление" hidden>
           <p class="theme-pop-title">Выберите стиль</p>
           <div class="theme-grid">
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="blue" style="--i: 0">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="studio" style="--i: 0">
+              <span class="sw" data-t="studio" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>◼ Студия</b><small>спокойная тёмная</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="blue" style="--i: 1">
               <span class="sw" data-t="blue" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>🌊 Синяя</b><small>как раньше</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="manga" style="--i: 1">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="manga" style="--i: 2">
               <span class="sw" data-t="manga" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>🖋️ Манга</b><small>чёрно-белая, как комикс</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="neon" style="--i: 2">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="neon" style="--i: 3">
               <span class="sw" data-t="neon" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>🌆 Неон</b><small>синтвейв и свечение</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="light" style="--i: 3">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="light" style="--i: 4">
               <span class="sw" data-t="light" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>☀️ Светлая</b><small>мягкие пастельные тона</small>
             </button>
@@ -190,10 +194,15 @@
             </label>
             <label class="row">
               <span>Стиль надписи</span>
-              <select data-path="clip.titleStyle" data-default="duo">
+              <select data-path="clip.titleStyle" data-default="plate">
+                <option value="plate">Плашки: чёрный текст на зелёном и белый на чёрном</option>
                 <option value="duo">Под вебкой: зелёная и белая строки</option>
                 <option value="yellow">На стыке: одна жёлтая строка</option>
               </select>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.watermark" data-default="true" />
+              <span>Подпись @стримера <small>маленький ник под субтитрами: видно, чей это стрим</small></span>
             </label>
             <label class="row check">
               <input type="checkbox" data-path="clip.titleAnimation" data-default="true" />

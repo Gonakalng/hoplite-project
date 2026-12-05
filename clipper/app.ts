@@ -203,6 +203,7 @@ class ChannelRunner {
         chat: this.detector.chatLog.filter((c) => c.at >= start && c.at <= end + 15_000),
         loudness: this.detector.loudLog.filter((l) => l.at >= start && l.at <= end),
         log: this.log,
+        channel: this.name,
         onStage: (stage) => {
           if (this.clipping) this.clipping.stage = stage;
           this.app.changed();
@@ -265,6 +266,7 @@ class ChannelRunner {
       to: last.wallEnd,
       config: this.config,
       log: this.log,
+      channel: this.name,
       out,
     });
   }

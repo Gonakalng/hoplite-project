@@ -23,6 +23,9 @@ export type Layout =
 
 // Height of the picture panel: like a typical webcam panel.
 export const IMAGE_H = 760;
+// Without a webcam: how tall the game is drawn and where its top edge sits.
+const BLUR_GAME_H = 860;
+const BLUR_GAME_Y = 430;
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
 const even = (v: number) => 2 * Math.round(v / 2);
@@ -158,11 +161,13 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
     case "face":
       return `[0:v]${crop(layout.crop)},scale=${OUT_W}:${OUT_H}:flags=lanczos,setsar=1${subs}[v]`;
     case "blur":
+      // The game a bit cropped at the sides so it fills more of the phone,
+      // over a dark blurred copy, slightly above centre to leave room for captions.
       return (
         "[0:v]split=2[a][b];" +
-        `[a]scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase,crop=${OUT_W}:${OUT_H},boxblur=20:2[bg];` +
-        `[b]scale=${OUT_W}:-2[fg];` +
-        `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1${subs}[v]`
+        `[a]scale=${OUT_W / 4}:${OUT_H / 4}:force_original_aspect_ratio=increase,crop=${OUT_W / 4}:${OUT_H / 4},boxblur=12:3,eq=brightness=-0.18:saturation=1.2,scale=${OUT_W}:${OUT_H}[bg];` +
+        `[b]scale=-2:${BLUR_GAME_H}:flags=lanczos,crop='min(iw,${OUT_W})':${BLUR_GAME_H}[fg];` +
+        `[bg][fg]overlay=(W-w)/2:${BLUR_GAME_Y},setsar=1${subs}[v]`
       );
     case "image": {
       // Any shape of picture fits whole, over a blurred copy of itself; the
@@ -187,5 +192,5 @@ export const titleY = (layout: Layout) =>
   layout.kind === "split" || layout.kind === "image"
     ? layout.camH
     : layout.kind === "blur"
-      ? Math.round(OUT_H * 0.27)
+      ? BLUR_GAME_Y - 100
       : Math.round(OUT_H * 0.18);

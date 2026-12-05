@@ -29,6 +29,8 @@ type Source = {
   to: number;
   config: Config;
   log: (msg: string) => void;
+  // Streamer name for the small signature under the captions.
+  channel?: string;
 };
 
 // ffmpeg runs inside the buffer folder and gets relative names: the concat:
@@ -226,6 +228,7 @@ export async function cutClip(
         titleAnimation: config.clip.titleAnimation,
         highlight: config.subtitles.highlight,
         titleStyle: config.clip.titleStyle,
+        watermark: config.clip.watermark ? opts.channel : undefined,
         titleBelow: layout.kind === "split" || layout.kind === "image",
         titleY: titleY(layout),
       }),
@@ -331,6 +334,7 @@ export async function previewFrame(opts: Source & { out: string }) {
       title: config.clip.title ? "А ЗДЕСЬ БУДЕТ НАЗВАНИЕ МОМЕНТА" : null,
       titleAnimation: config.clip.titleAnimation,
       titleStyle: config.clip.titleStyle,
+      watermark: config.clip.watermark ? opts.channel : undefined,
       titleBelow: layout.kind === "split" || layout.kind === "image",
       titleY: titleY(layout),
     }),

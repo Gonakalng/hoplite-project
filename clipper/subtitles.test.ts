@@ -61,23 +61,24 @@ test("ASS has the title for the whole clip and boxed captions", () => {
   });
   // Springs in, then sits at its place for the whole clip.
   assert.match(ass, /Dialogue: 1,0:00:00\.00,0:00:35\.00,Title,,0,0,0,,\{\\an5\\pos\(540,800\)\\fscx70[^}]*\}НАЗВАНИЕ МОМЕНТА/);
-  assert.match(ass, /Style: Caption,Russo One,56,.*,1,5,2,2,90,90,/);
-  // The page pops in with its first word highlighted, then the highlight moves on.
-  assert.match(ass, /Caption,,0,0,0,,\{\\fscx88[^}]*\}\{\\c&H00FFE500&[^}]*\}Привет\{\\r\} всем,/);
-  assert.match(ass, /Caption,,0,0,0,,Привет \{\\c&H00FFE500&[^}]*\}всем,\{\\r\}/);
+  assert.match(ass, /Style: Caption,Russo One,56,.*,1,6,3,2,80,80,/);
+  // The page pops in in capitals with its first word in the title colour (yellow here), then the highlight moves on.
+  assert.match(ass, /Caption,,0,0,0,,\{\\fscx88[^}]*\}\{\\c&H0000E5FF&[^}]*\}ПРИВЕТ\{\\r\} ВСЕМ,/);
+  assert.match(ass, /Caption,,0,0,0,,ПРИВЕТ \{\\c&H0000E5FF&[^}]*\}ВСЕМ,\{\\r\}/);
   const plain = captionsToAss(speech(1000, "Привет всем"), { font: "Russo One", fontSize: 56, height: 1920, durationMs: 5000, title: null, highlight: false, titleY: 800 });
   assert.match(plain, /Caption,,0,0,0,,\{\\fscx88[^}]*\}Привет всем\n/);
   const still = captionsToAss([], { font: "Russo One", fontSize: 56, height: 1920, durationMs: 35000, title: "СТОИТ", titleAnimation: false, titleStyle: "yellow", titleY: 800 });
   assert.match(still, /Title,,0,0,0,,\{\\an5\\pos\(540,800\)\}СТОИТ/);
 });
 
-test("by default the title is two lines under the seam: green, then white", () => {
+test("the duo title is two lines under the seam: green, then white", () => {
   const ass = captionsToAss([], {
     font: "Russo One",
     fontSize: 78,
     height: 1920,
     durationMs: 20000,
     title: "ОСЛЕПИЛ 19 ПРОТИВНИКОВ ЗА РАУНД",
+    titleStyle: "duo",
     titleBelow: true,
     titleY: 700,
   });
@@ -86,4 +87,26 @@ test("by default the title is two lines under the seam: green, then white", () =
   assert.match(ass, /TitleDuo,,0,0,0,,\{\\an8\\pos\(540,818\)\\fs94\\c&H00FFFFFF&[^}]*\}ЗА РАУНД\n/);
   assert.deepEqual(splitTitle("ХУЙНЯ, НЕ ОТСЫЛКА, БЛЯТЬ"), ["ХУЙНЯ, НЕ ОТСЫЛКА,", "БЛЯТЬ"]);
   assert.deepEqual(splitTitle("КЛАТЧ ГОДА"), ["КЛАТЧ ГОДА", ""]);
+});
+
+test("by default the title is two labels under the seam: black on green, then white on black", () => {
+  const ass = captionsToAss([], {
+    font: "Russo One",
+    fontSize: 78,
+    height: 1920,
+    durationMs: 20000,
+    title: "ОСЛЕПИЛ 19 ПРОТИВНИКОВ ЗА РАУНД",
+    titleBelow: true,
+    titleY: 700,
+    watermark: "buster",
+  });
+  // Boxed (BorderStyle 3): the green box is the outline colour of the first line.
+  assert.match(ass, /Style: TitlePlateA,Rubik Black,82,&H00101010,&H00101010,&H0014FF39,.*,3,20,0,8,/);
+  assert.match(ass, /TitlePlateA,,0,0,0,,\{\\an8\\pos\(540,\d+\)\\fs\d+\\frz2[^}]*\}ОСЛЕПИЛ 19 ПРОТИВНИКОВ\n/);
+  assert.match(ass, /TitlePlateB,,0,0,0,,\{\\an8\\pos\(540,\d+\)\\fs\d+\\frz2[^}]*\}ЗА РАУНД\n/);
+  // Both labels hang below the seam, the second one under the first.
+  const ys = [...ass.matchAll(/TitlePlate[AB],,0,0,0,,\{\\an8\\pos\(540,(\d+)\)/g)].map((m) => Number(m[1]));
+  assert.ok(ys[0] > 700 && ys[1] > ys[0] + 60, `positions ${ys}`);
+  assert.match(ass, /Mark,,0,0,0,,\{[^}]*\}@buster\n/);
+  assert.doesNotMatch(captionsToAss([], { font: "Russo One", fontSize: 78, height: 1920, durationMs: 1000, title: null, titleY: 700 }), /Mark,,/);
 });
