@@ -11,7 +11,7 @@
         var theme = "studio";
         try {
           var saved = window.localStorage.getItem("clipper-theme");
-          if (/^(studio|blue|manga|neon|light)$/.test(saved)) theme = saved;
+          if (/^(studio|arcade|aurora|brutal|blue|manga|neon|light)$/.test(saved)) theme = saved;
         } catch (e) {}
         document.documentElement.dataset.theme = theme;
       })();
@@ -19,6 +19,9 @@
     <link rel="stylesheet" href="panel.css" />
     <link rel="stylesheet" href="fx.css" />
     <link rel="stylesheet" href="themes.css" />
+    <link rel="stylesheet" href="theme-arcade.css" />
+    <link rel="stylesheet" href="theme-aurora.css" />
+    <link rel="stylesheet" href="theme-brutal.css" />
   </head>
   <body>
     <div class="wallpaper" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -98,19 +101,31 @@
               <span class="sw" data-t="studio" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>◼ Студия</b><small>спокойная тёмная</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="blue" style="--i: 1">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="arcade" style="--i: 1">
+              <span class="sw" data-t="arcade" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🕹️ Аркада</b><small>киберспорт, неон и скосы</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="aurora" style="--i: 2">
+              <span class="sw" data-t="aurora" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🌌 Аврора</b><small>северное сияние и стекло</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="brutal" style="--i: 3">
+              <span class="sw" data-t="brutal" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🟨 Стрит</b><small>яркая, жирные рамки</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="blue" style="--i: 4">
               <span class="sw" data-t="blue" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>🌊 Синяя</b><small>как раньше</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="manga" style="--i: 2">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="manga" style="--i: 5">
               <span class="sw" data-t="manga" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>🖋️ Манга</b><small>чёрно-белая, как комикс</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="neon" style="--i: 3">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="neon" style="--i: 6">
               <span class="sw" data-t="neon" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>🌆 Неон</b><small>синтвейв и свечение</small>
             </button>
-            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="light" style="--i: 4">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="light" style="--i: 7">
               <span class="sw" data-t="light" aria-hidden="true"><i></i><i></i><i></i></span>
               <b>☀️ Светлая</b><small>мягкие пастельные тона</small>
             </button>

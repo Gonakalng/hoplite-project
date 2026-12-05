@@ -323,6 +323,11 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent);
 .clip-title { font-weight: 800; color: #ffd60a; text-transform: uppercase; font-size: 14px; letter-spacing: 0.2px; }
 .clip-title.none { color: var(--muted); text-transform: none; font-weight: 500; }
 .clip-meta { color: var(--muted); font-size: 12.5px; }
+/* Moment score: green worth posting, amber so-so, red weak. */
+.clip-score { justify-self: start; align-self: start; width: fit-content; padding: 3px 10px; border-radius: 999px; font: 800 12.5px/1.4 system-ui, sans-serif; letter-spacing: 0.2px; color: #0b0d10; background: #3ddc84; cursor: help; }
+.clip-score[hidden] { display: none; }
+.clip-score[data-level="mid"] { background: #f2b84b; }
+.clip-score[data-level="low"] { background: #ff5c6c; }
 .clip-error { color: var(--live); font-size: 12.5px; }
 .clip .actions { margin-top: auto; padding-top: 6px; gap: 6px; flex-wrap: nowrap; }
 .clip .actions > * { flex: 1; text-align: center; padding: 8px 6px; font-size: 13px; white-space: nowrap; }

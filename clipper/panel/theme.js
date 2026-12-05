@@ -4,7 +4,7 @@
 import { sfx } from "./fx.js";
 
 const KEY = "clipper-theme";
-const THEMES = ["studio", "blue", "manga", "neon", "light"];
+const THEMES = ["studio", "arcade", "aurora", "brutal", "blue", "manga", "neon", "light"];
 const root = document.documentElement;
 const reduceQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 

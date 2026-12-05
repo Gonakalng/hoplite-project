@@ -277,6 +277,7 @@ function clipCard(clip) {
       "div",
       { class: "clip-body" },
       el("div", { class: "clip-title" }),
+      el("div", { class: "clip-score", hidden: "" }),
       el("div", { class: "clip-meta" }),
       el("div", { class: "clip-error", hidden: true }),
       el("div", { class: "actions" }),
@@ -306,8 +307,14 @@ function renderClips() {
     const title = $(".clip-title", card);
     title.textContent = clip.title || "Без названия";
     title.classList.toggle("none", !clip.title);
-    const score = clip.score == null ? "" : ` · оценка ${clip.score}${clip.candidate ? ", ждёт отбора" : ""}`;
-    $(".clip-meta", card).textContent = `${clip.channel} · ${timeOf(clip.at)} · ${clip.durationSeconds} с · ${clip.reason}${score}`;
+    const badge = $(".clip-score", card);
+    badge.hidden = clip.score == null;
+    if (clip.score != null) {
+      badge.dataset.level = clip.score >= 7 ? "high" : clip.score >= 4 ? "mid" : "low";
+      badge.textContent = `★ ${clip.score}${clip.candidate ? " · ждёт отбора" : ""}`;
+      badge.title = clip.why?.join(", ") ?? "";
+    }
+    $(".clip-meta", card).textContent = `${clip.channel} · ${timeOf(clip.at)} · ${clip.durationSeconds} с · ${clip.reason}`;
     $(".clip-meta", card).title = clip.why?.join(", ") ?? "";
     const error = $(".clip-error", card);
     const errors = [
