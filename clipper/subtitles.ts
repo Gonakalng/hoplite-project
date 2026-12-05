@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
@@ -13,35 +13,69 @@ import {
 import { root, type Config } from "./config.ts";
 import { OUT_W } from "./layout.ts";
 
-// 1.5.5 is the release Remotion ships a Windows build for and that still
-// builds with plain `make` on Linux and macOS.
-const WHISPER_VERSION = "1.5.5";
+// Linux and macOS: 1.5.5, which still builds with plain `make`.
+// Windows: a recent official build. The 1.5.5 build Remotion offers needs
+// AVX2 and crashes on older processors (exit code 0xC000001D, illegal
+// instruction); recent builds pick the code for the processor they run on.
+const WIN = process.platform === "win32";
+const WHISPER_VERSION = WIN ? "1.9.6" : "1.5.5";
+const WIN_BUILD_URL = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
 
-// whisper.cpp 1.5.5 on Windows opens files with ANSI paths, so a folder with
+// whisper.cpp on Windows opens files with ANSI paths, so a folder with
 // Cyrillic letters ("C:\Users\Вася\Desktop\...") makes every transcription
 // fail. There it lives, reads and writes in an ASCII-only folder instead.
 const nonAscii = (p: string) => /[^\x20-\x7e]/.test(p);
 const asciiBase = [process.env.PUBLIC, process.env.ProgramData, "C:\\Users\\Public"].find(
   (p): p is string => typeof p === "string" && p !== "" && !nonAscii(p),
 );
-const whisperHome =
-  process.platform === "win32" && nonAscii(root) && asciiBase ? path.join(asciiBase, "egor-clipper") : root;
+const whisperHome = WIN && nonAscii(root) && asciiBase ? path.join(asciiBase, "egor-clipper") : root;
+// Models stay here across program updates; the program itself goes in build/bin on Windows.
 const whisperPath = path.join(whisperHome, "tools", "whisper.cpp");
+const whisperBin = WIN ? path.join(whisperPath, "build", "bin") : whisperPath;
+const whisperExe = path.join(whisperBin, WIN ? "whisper-cli.exe" : "main");
 // Copies of the audio being transcribed, and whisper's own output (Remotion
 // writes it to <cwd>/tmp).
 const whisperWork = path.join(whisperHome, "tools", "whisper-work");
 
 export const fontsDir = path.join(import.meta.dirname, "fonts");
 
+async function installForWindows() {
+  const zip = path.join(whisperHome, "tools", "whisper-bin-x64.zip");
+  const unpacked = path.join(whisperPath, "build", "unpacked");
+  rmSync(path.join(whisperPath, "build"), { recursive: true, force: true });
+  mkdirSync(unpacked, { recursive: true });
+  try {
+    const response = await fetch(WIN_BUILD_URL);
+    if (!response.ok) throw new Error(`не скачалось распознавание речи: ${response.status}`);
+    writeFileSync(zip, Buffer.from(await response.arrayBuffer()));
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", "Expand-Archive -Force -LiteralPath $env:WHISPER_ZIP -DestinationPath $env:WHISPER_TO -ErrorAction Stop"],
+      { env: { ...process.env, WHISPER_ZIP: zip, WHISPER_TO: unpacked }, windowsHide: true, encoding: "utf8" },
+    );
+    if (result.status !== 0) throw new Error(`не распаковалось распознавание речи: ${(result.stderr || String(result.error)).slice(0, 200)}`);
+    const inner = path.join(unpacked, "Release");
+    renameSync(existsSync(inner) ? inner : unpacked, whisperBin);
+  } finally {
+    rmSync(zip, { force: true });
+    rmSync(unpacked, { recursive: true, force: true });
+  }
+}
+
 export async function ensureWhisper(model: WhisperModel) {
-  const exe = path.join(whisperPath, process.platform === "win32" ? "main.exe" : "main");
-  if (!existsSync(exe)) {
-    // An install cut short (window closed) leaves the folder without the
-    // program, and the installer skips a folder that exists.
-    rmSync(whisperPath, { recursive: true, force: true });
-    mkdirSync(path.dirname(whisperPath), { recursive: true });
+  if (!existsSync(whisperExe)) {
     console.log("Устанавливаю whisper.cpp для субтитров (один раз, несколько минут)...");
-    await installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false });
+    if (WIN) {
+      await installForWindows();
+      // The old 1.5.5 program is no longer used; downloaded models stay.
+      for (const old of ["main.exe", "whisper.dll"]) rmSync(path.join(whisperPath, old), { force: true });
+    } else {
+      // An install cut short leaves the folder without the program, and the
+      // installer skips a folder that exists.
+      rmSync(whisperPath, { recursive: true, force: true });
+      mkdirSync(path.dirname(whisperPath), { recursive: true });
+      await installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false });
+    }
   }
   const { alreadyExisted } = await downloadWhisperModel({ model, folder: whisperPath, printOutput: false, onProgress: undefined });
   if (!alreadyExisted) console.log(`Скачал модель распознавания речи ${model}`);
@@ -56,9 +90,8 @@ export async function ensureWhisper(model: WhisperModel) {
 // Remotion spawns whisper without an error handler, so a program that can't
 // start (deleted, blocked by an antivirus) would crash the whole clipper.
 // Checked before each run instead, with a readable reason.
-const whisperExe = path.join(whisperPath, process.platform === "win32" ? "main.exe" : "main");
 function assertWhisperRuns() {
-  const result = spawnSync(whisperExe, ["--help"], { cwd: whisperPath, windowsHide: true, timeout: 30_000 });
+  const result = spawnSync(whisperExe, ["--help"], { cwd: whisperBin, windowsHide: true, timeout: 30_000 });
   if (result.error) {
     const code = (result.error as NodeJS.ErrnoException).code;
     throw new Error(
@@ -66,6 +99,10 @@ function assertWhisperRuns() {
         ? `нет программы ${whisperExe}: удалите папку ${whisperPath} и перезапустите, она скачается заново`
         : `не запускается ${whisperExe} (${code ?? result.error.message}): возможно, её блокирует антивирус`,
     );
+  }
+  // 0xC000001D: built for a newer processor than this one.
+  if (result.status === 3221225501 || result.status === -1073741795) {
+    throw new Error("программа распознавания речи не поддерживает этот процессор: удалите папку tools\\whisper.cpp\\build и перезапустите");
   }
 }
 
@@ -134,7 +171,9 @@ export async function transcribeClip(wav: string, opts: Config["subtitles"]) {
       tokenLevelTimestamps: true,
       language: opts.language,
       printOutput: false,
-      splitOnWord: true,
+      // Remotion passes splitOnWord as "--split-on-word true"; whisper takes
+      // the flag alone and reads "true" as a second input file.
+      additionalArgs: ["--split-on-word"],
     });
   } finally {
     if (input !== wav) rmSync(input, { force: true });
