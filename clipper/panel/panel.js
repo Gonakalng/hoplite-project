@@ -306,7 +306,9 @@ function renderClips() {
     const title = $(".clip-title", card);
     title.textContent = clip.title || "Без названия";
     title.classList.toggle("none", !clip.title);
-    $(".clip-meta", card).textContent = `${clip.channel} · ${timeOf(clip.at)} · ${clip.durationSeconds} с · ${clip.reason}`;
+    const score = clip.score == null ? "" : ` · оценка ${clip.score}${clip.candidate ? ", ждёт отбора" : ""}`;
+    $(".clip-meta", card).textContent = `${clip.channel} · ${timeOf(clip.at)} · ${clip.durationSeconds} с · ${clip.reason}${score}`;
+    $(".clip-meta", card).title = clip.why?.join(", ") ?? "";
     const error = $(".clip-error", card);
     const errors = [
       clip.publishError && `YouTube: ${clip.publishError}`,

@@ -160,6 +160,26 @@ export type Config = {
       title: string;
     };
   };
+  // Moments are collected and compared; only the best ones become clips.
+  select: {
+    enabled: boolean;
+    // Every this many minutes the collected moments of a streamer are compared.
+    roundMinutes: number;
+    // How many of them are kept each time.
+    bestPerRound: number;
+    // Moments scored below this (0-10) are dropped.
+    minScore: number;
+    // Only clips scored at least this are published by themselves; the rest
+    // wait in the panel for a click.
+    publishScore: number;
+  };
+  // A local model in LM Studio (or anything with the same API) that reads what
+  // was said and written, scores the moment and names the clip.
+  ai: {
+    enabled: boolean;
+    url: string;
+    model: string;
+  };
 };
 
 export const defaults: Config = {
@@ -197,6 +217,8 @@ export const defaults: Config = {
     },
     tiktok: { enabled: false, privacy: "SELF_ONLY", maxPerHour: 4, title: "{title} #стрим #{channel}" },
   },
+  select: { enabled: true, roundMinutes: 10, bestPerRound: 2, minScore: 4, publishScore: 7 },
+  ai: { enabled: false, url: "http://127.0.0.1:1234/v1", model: "qwen2.5-7b-instruct" },
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -356,8 +378,25 @@ export function normalizeConfig(input: unknown): Config {
         title: str(c.publish.tiktok.title, d.publish.tiktok.title, 2200),
       },
     },
+    select: {
+      enabled: bool(c.select.enabled, d.select.enabled),
+      roundMinutes: num(c.select.roundMinutes, d.select.roundMinutes, 2, 60),
+      bestPerRound: num(c.select.bestPerRound, d.select.bestPerRound, 1, 10),
+      minScore: num(c.select.minScore, d.select.minScore, 0, 10),
+      publishScore: num(c.select.publishScore, d.select.publishScore, 0, 10),
+    },
+    ai: {
+      enabled: bool(c.ai.enabled, d.ai.enabled),
+      url: aiUrl(c.ai.url) ?? d.ai.url,
+      model: str(c.ai.model, d.ai.model, 200).trim() || d.ai.model,
+    },
   };
 }
+
+const aiUrl = (v: unknown) => {
+  const url = typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
+  return /^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url) ? url : null;
+};
 
 // Only Telegram links, since the panel opens it in a new tab. "@name" and
 // "t.me/name" are completed to a full link.

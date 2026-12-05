@@ -12,6 +12,11 @@ export type ClipRecord = {
   title: string | null;
   durationSeconds: number;
   layout: "split" | "face" | "blur" | "image";
+  // How good the moment is, 0-10, and why.
+  score?: number;
+  why?: string[];
+  // Waiting to be compared with the other moments of its round.
+  candidate?: boolean;
   youtubeId?: string;
   // Error of the last YouTube upload.
   publishError?: string;
@@ -32,6 +37,8 @@ export class ClipStore {
       try {
         const saved = JSON.parse(readFileSync(this.file, "utf8")) as ClipRecord[];
         this.clips = saved.filter((c) => existsSync(path.join(dir, c.file)));
+        // A round cut short by closing the program: keep what was waiting.
+        for (const c of this.clips) delete c.candidate;
       } catch {
         this.clips = [];
       }

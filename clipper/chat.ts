@@ -1,7 +1,7 @@
 // Reads a Twitch channel's chat anonymously over IRC; no account or key needed.
 export function watchTwitchChat(
   login: string,
-  onMessage: (text: string, at: number) => void,
+  onMessage: (text: string, at: number, user: string) => void,
   log: (msg: string) => void,
   signal: AbortSignal,
 ) {
@@ -21,8 +21,8 @@ export function watchTwitchChat(
     ws.onmessage = (event) => {
       for (const line of String(event.data).split("\r\n")) {
         if (line.startsWith("PING")) ws.send("PONG :tmi.twitch.tv");
-        const match = / PRIVMSG #\S+ :(.*)$/.exec(line);
-        if (match) onMessage(match[1], Date.now());
+        const match = /^:([^!\s]+)\S* PRIVMSG #\S+ :(.*)$/.exec(line);
+        if (match) onMessage(match[2], Date.now(), match[1].toLowerCase());
       }
     };
     ws.onclose = () => {

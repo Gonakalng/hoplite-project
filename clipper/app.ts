@@ -16,6 +16,7 @@ import {
 } from "./config.ts";
 import { cutClip, previewFrame } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
+import { pickBest } from "./judge.ts";
 import { meanVolume, Recorder } from "./recorder.ts";
 import { ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
@@ -64,7 +65,7 @@ class ChannelRunner {
     // panel works at once; the detector ignores it while it's off.
     const login = twitchLogin(channel);
     if (login) {
-      watchTwitchChat(login, (text, at) => this.detector.addChatMessage(text, at), this.log, signal);
+      watchTwitchChat(login, (text, at, user) => this.detector.addChatMessage(text, at, user), this.log, signal);
       const timer = setInterval(() => {
         if (!this.recorder.live) return;
         const trigger = this.detector.tickChat(Date.now());
@@ -72,6 +73,10 @@ class ChannelRunner {
       }, 1000);
       signal.addEventListener("abort", () => clearInterval(timer));
     }
+    const round = setInterval(() => {
+      if (Date.now() - this.roundStarted >= this.config.select.roundMinutes * 60_000) this.endRound();
+    }, 30_000);
+    signal.addEventListener("abort", () => clearInterval(round));
     void this.recorder.run(signal);
   }
 
@@ -85,6 +90,8 @@ class ChannelRunner {
 
   stop() {
     this.controller.abort();
+    // What was collected so far still gets its round.
+    this.endRound();
     // Give ffmpeg a moment to close its files before removing them.
     setTimeout(() => rmSync(this.dir, { recursive: true, force: true }), 3000);
   }
@@ -94,16 +101,54 @@ class ChannelRunner {
       this.log("стрим сейчас не идёт, вырезать нечего");
       return false;
     }
-    if (this.clipping) {
-      this.log("уже делаю клип, подождите");
-      return false;
-    }
-    void this.clip(this.detector.manual(Date.now()));
+    void this.clip(this.detector.manual(Date.now()), true);
     return true;
   }
 
-  private async clip(trigger: Trigger) {
-    if (!this.recorder.live || this.clipping) return;
+  // Moments found while a clip is being made wait here instead of being lost.
+  private waiting: { trigger: Trigger; manual: boolean }[] = [];
+  private roundStarted = Date.now();
+
+  // Compares the moments collected this round and keeps only the best.
+  endRound() {
+    this.roundStarted = Date.now();
+    const config = this.config;
+    const candidates = this.app.clips.clips
+      .filter((c) => c.channel === this.name && c.candidate)
+      .map((c) => ({ ...c, score: c.score ?? 0 }));
+    if (candidates.length === 0) return;
+    const { keep, drop } = pickBest(candidates, config.select.bestPerRound, config.select.minScore);
+    for (const c of drop) {
+      this.app.clips.remove(c.id);
+      this.log(`отбор: убираю «${c.title ?? c.file}» (оценка ${c.score}), есть моменты лучше`);
+    }
+    for (const c of keep) {
+      this.app.clips.update(c.id, { candidate: false });
+      this.log(`отбор: оставляю «${c.title ?? c.file}» (оценка ${c.score})`);
+      this.autoPublish(c.id, c.score);
+    }
+    this.app.changed();
+  }
+
+  private autoPublish(id: string, score: number | null) {
+    const config = this.config;
+    const platforms = (["youtube", "tiktok"] as const).filter((p) => config.publish[p].enabled);
+    if (platforms.length === 0) return;
+    if (config.select.enabled && score !== null && score < config.select.publishScore) {
+      this.log(`оценка ${score} ниже ${config.select.publishScore}: сам не публикую, опубликуйте из панели, если нравится`);
+      return;
+    }
+    for (const p of platforms) this.app.publish(id, p, false);
+  }
+
+  private async clip(trigger: Trigger, manual = false, queued = false) {
+    if (!this.recorder.live) return;
+    if (this.clipping) {
+      if (this.waiting.length >= 5) this.waiting.shift();
+      this.waiting.push({ trigger, manual });
+      this.log(`момент в очереди (${trigger.reason}): сделаю после текущего клипа`);
+      return;
+    }
     const config = this.config;
     const signal = this.controller.signal;
     this.clipping = { reason: trigger.reason, stage: "жду конец момента", since: Date.now() };
@@ -115,9 +160,10 @@ class ChannelRunner {
       const longest = from + config.clip.maxSeconds * 1000;
       let to = trigger.at + post;
       // Wait for the seconds after the moment. While chat or sound stay above
-      // the bar the moment isn't over, so the clip grows with it.
+      // the bar the moment isn't over, so the clip grows with it. A moment
+      // from the queue is over already; what's hot now is a later one.
       while (!signal.aborted) {
-        const surgeEnd = Math.min(longest, this.detector.lastHotAt + post);
+        const surgeEnd = queued ? to : Math.min(longest, this.detector.lastHotAt + post);
         if (surgeEnd > to) {
           to = surgeEnd;
           if (this.clipping) this.clipping.stage = "момент продолжается, записываю дальше";
@@ -144,7 +190,7 @@ class ChannelRunner {
       const stamp = new Date(trigger.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const file = `${this.name}_${stamp}.mp4`;
       const history = this.recorder.segments.filter((s) => s.session === last.session);
-      const { title, layout, duration } = await cutClip({
+      const result = await cutClip({
         ffmpeg: this.app.tools!.ffmpeg,
         segments,
         history,
@@ -152,6 +198,7 @@ class ChannelRunner {
         to: end,
         at: trigger.at,
         out: path.join(this.app.clips.dir, file),
+        manual,
         config,
         chat: this.detector.chatLog.filter((c) => c.at >= start && c.at <= end + 15_000),
         loudness: this.detector.loudLog.filter((l) => l.at >= start && l.at <= end),
@@ -161,7 +208,17 @@ class ChannelRunner {
           this.app.changed();
         },
       });
-      this.log(`клип готов: ${file} (${Math.round(duration)} с)`);
+      if (result.rejected) {
+        this.log(`момент слабый (оценка ${result.judgement.score} < ${config.select.minScore}), клип не делаю`);
+        return;
+      }
+      const { title, layout, duration, judgement } = result;
+      // Found by the program: waits for the end of the round to be compared.
+      const candidate = config.select.enabled && !manual;
+      this.log(
+        `клип готов: ${file} (${Math.round(duration)} с)` +
+          (candidate ? `, в отборе, итог через ${Math.max(1, Math.round((this.roundStarted + config.select.roundMinutes * 60_000 - Date.now()) / 60_000))} мин` : ""),
+      );
       const id = `${this.name}-${trigger.at}`;
       this.app.clips.add({
         id,
@@ -173,15 +230,24 @@ class ChannelRunner {
         title,
         durationSeconds: Math.round(duration),
         layout: layout.kind,
+        ...(judgement ? { score: judgement.score, why: judgement.why } : {}),
+        ...(candidate ? { candidate: true } : {}),
       });
       this.lastClipAt = Date.now();
-      if (config.publish.youtube.enabled) this.app.publish(id, "youtube", false);
-      if (config.publish.tiktok.enabled) this.app.publish(id, "tiktok", false);
+      // What was asked for by hand goes out as before.
+      if (!candidate) {
+        if (manual) {
+          if (config.publish.youtube.enabled) this.app.publish(id, "youtube", false);
+          if (config.publish.tiktok.enabled) this.app.publish(id, "tiktok", false);
+        } else this.autoPublish(id, judgement?.score ?? null);
+      }
     } catch (error) {
       this.log(`не удалось вырезать клип: ${(error as Error).message}`);
     } finally {
       this.clipping = null;
       this.app.changed();
+      const next = this.waiting.shift();
+      if (next && !signal.aborted) void this.clip(next.trigger, next.manual, true);
     }
   }
 

@@ -3,7 +3,8 @@
 // shouts, exclamations, shots and hits, loudness), cuts tightly around the
 // best second, drops dead air, and names the clip from the streamer's words.
 import type { Caption } from "@remotion/captions";
-import { DEFAULT_FOCUS, type Focus } from "./config.ts";
+import { type Config, DEFAULT_FOCUS, type Focus } from "./config.ts";
+import { chatCompletion } from "./llm.ts";
 import { momentTitle, type Sentence, sentences } from "./subtitles.ts";
 
 // All times are in ms from the start of the recorded window.
@@ -28,19 +29,19 @@ export type EditPlan = {
   reasons: string[];
 };
 
-const MOODS: Record<Mood, RegExp> = {
+export const MOODS: Record<Mood, RegExp> = {
   laugh: /(ах){2,}|(ха){2,}|хах|аха|ору|смешн|кек|lol|lul|kekw|xd|😂|🤣/i,
   hype: /pog|вау|wow|имба|клатч|clutch|красав|легенд|\bgg\b|(^|\s)гг(\s|$)|сильн|топ|ez|изи|🔥|💪/i,
   fail: /(^|\s)f(\s|$)|rip|рип|кринж|cringe|позор|провал|ауч|sadge|pepehands|💀|😭/i,
   shock: /\?{2,}|wtf|омг|omg|o_o|чт[оё]\s*$|капец|жесть|офиг|обалд|😱|monka/i,
 };
-const LAUGH_WORD = /^(а?х[аы]){2,}|^ахах|^хах|^хи-?хи|^хе-?хе|^пф+/i;
-const LAUGH_SOUND = /смех|сме[её]т|хохо|хихи|laugh/i;
+export const LAUGH_WORD = /^(а?х[аы]){2,}|^ахах|^хах|^хи-?хи|^хе-?хе|^пф+/i;
+export const LAUGH_SOUND = /смех|сме[её]т|хохо|хихи|laugh/i;
 const SHOUT_SOUND = /крик|крич|ор[её]т|визг|scream|shout/i;
 const HIT_SOUND = /выстрел|стрельб|взрыв|удар|бах|бум|gunshot|explosion|shot/i;
 
 // Words that carry emotion in a streamer's line.
-const EXCITED =
+export const EXCITED =
   /^(блин|блять|бля|сука|капец|жесть|вау|офигеть|обалдеть|нет|да|стоп|подожди|чего|что|как|серьёзно|серьезно|невозможно|ужас|кошмар|ура|давай|го|бежим|беги|помогите|мама|господи|боже|пиздец|ебать|охренеть|нифига|лол|имба|клатч|победа|проиграл|умер|убили|сдох|нахуй|хуйня)$/i;
 // Openers and fillers that add nothing to a title.
 const FILLER = /^(ну|да|так|это|вот|короче|типа|ага|угу|ладно|окей|ок|а|и|слушай|смотри|смотрите|блин|значит|в общем|кстати|просто)$/i;
@@ -414,16 +415,16 @@ export function maskSwears(text: string) {
   return text.replace(/[\p{L}-]+/gu, (w) => (isSwear(w) ? w[0] + "*".repeat(w.length - 1) : w));
 }
 
-// With an OpenAI key in .env, a language model reads what was said and what
-// chat wrote and names the moment like a clip channel would.
+// With the local model turned on or an OpenAI key in .env, a language model
+// reads what was said and what chat wrote and names the moment like a clip
+// channel would.
 export async function aiTitle(opts: {
   captions: Caption[];
   chat: ChatLine[];
   peakMs: number;
   language: string;
+  ai?: Config["ai"];
 }): Promise<string | null> {
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) return null;
   const said = sentences(opts.captions)
     .map((s) => `[${Math.round((s.startMs - opts.peakMs) / 1000)} с] ${s.text}`)
     .join("\n")
@@ -434,26 +435,19 @@ export async function aiTitle(opts: {
     .slice(-80)
     .join("\n")
     .slice(-2000);
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(20_000),
-    body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-      temperature: 0.7,
-      messages: [
-        {
-          role: "system",
-          content:
-            "Ты редактор канала с нарезками стримов. По расшифровке речи стримера (время относительно пика момента) и сообщениям чата придумай заголовок клипа: 2-6 слов, до 30 символов, интригующий, передаёт суть самого яркого момента, без кавычек, хэштегов и эмодзи. " +
-            `Язык: ${opts.language === "auto" ? "язык стримера" : opts.language}. Ответь только заголовком.`,
-        },
-        { role: "user", content: `Речь стримера:\n${said || "(нет речи)"}\n\nЧат:\n${chat || "(чат молчал)"}` },
-      ],
-    }),
-  });
-  if (!response.ok) throw new Error(`OpenAI ответил ${response.status}`);
-  const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  const text = data.choices?.[0]?.message?.content?.replace(/["«»#]/g, "").trim();
+  const answer = await chatCompletion(
+    opts.ai,
+    [
+      {
+        role: "system",
+        content:
+          "Ты редактор канала с нарезками стримов. По расшифровке речи стримера (время относительно пика момента) и сообщениям чата придумай заголовок клипа: 2-6 слов, до 30 символов, интригующий, передаёт суть самого яркого момента, без кавычек, хэштегов и эмодзи. " +
+          `Язык: ${opts.language === "auto" ? "язык стримера" : opts.language}. Ответь только заголовком.`,
+      },
+      { role: "user", content: `Речь стримера:\n${said || "(нет речи)"}\n\nЧат:\n${chat || "(чат молчал)"}` },
+    ],
+    { temperature: 0.7, timeoutMs: 120_000 },
+  );
+  const text = answer?.split("\n")[0].replace(/["«»#*]/g, "").trim();
   return text ? fit(text, 34) : null;
 }

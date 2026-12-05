@@ -4,6 +4,7 @@ import type { Caption } from "@remotion/captions";
 import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
 import { finishClip } from "./finish.ts";
+import { aiJudge, combine, judgeMoment, type Judgement } from "./judge.ts";
 import { chooseLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
 import { aiTitle, type AudioFrames, type ChatLine, isSwear, type Loudness, maskSwears, pcmFrames, planEdit, type Sound, storyTitle } from "./story.ts";
@@ -105,6 +106,8 @@ export async function cutClip(
     // When the moment happened (wall clock), for picking its name.
     at: number;
     out: string;
+    // Asked for from the panel: never dropped for a low score.
+    manual?: boolean;
     // What chat wrote and how loud the stream was (wall clock), for editing.
     chat?: { at: number; text: string }[];
     loudness?: { at: number; db: number }[];
@@ -125,7 +128,8 @@ export async function cutClip(
   let captions: Caption[] = [];
   let sounds: Sound[] = [];
   let audio: AudioFrames | null = null;
-  if (config.subtitles.enabled || config.clip.title || config.clip.smartCut) {
+  let heard = false;
+  if (config.subtitles.enabled || config.clip.title || config.clip.smartCut || config.select.enabled) {
     opts.onStage?.("распознаю речь");
     const wav = `${base}.wav`;
     try {
@@ -133,6 +137,7 @@ export async function cutClip(
       audio = readWavFrames(path.join(cwd, wav));
       const started = Date.now();
       ({ captions, sounds } = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles)));
+      heard = true;
       log(`речь распознана: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
     } catch (error) {
       log(`речь не распознана: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
@@ -164,6 +169,19 @@ export async function cutClip(
     );
   }
 
+  // Judged before encoding, so a weak moment costs no encoding time.
+  let judgement: Judgement | null = null;
+  if (config.select.enabled) {
+    opts.onStage?.("оцениваю момент");
+    const auto = judgeMoment({ plan, windowMs, captions: heard ? captions : null, sounds, chat });
+    const ai = await aiJudge({ ai: config.ai, plan, captions, chat, auto, log });
+    judgement = combine(auto, ai);
+    log(`оценка момента: ${judgement.score}/10` + (judgement.why.length ? ` (${judgement.why.join(", ")})` : ""));
+    if (!opts.manual && judgement.score < config.select.minScore) {
+      return { rejected: true as const, judgement };
+    }
+  }
+
   // From here on, times are in the clip's own time.
   const shift = (ms: number) => ms - plan.startMs;
   const clipCaptions = captions
@@ -178,7 +196,7 @@ export async function cutClip(
     title = config.clip.titleText.toUpperCase();
   } else if (config.clip.title) {
     try {
-      title = await aiTitle({ captions, chat, peakMs: plan.peakMs, language: config.subtitles.language });
+      title = await aiTitle({ captions, chat, peakMs: plan.peakMs, language: config.subtitles.language, ai: config.ai });
       if (title) log(`название (нейросеть): ${title}`);
     } catch (error) {
       log(`нейросеть не ответила, придумываю сам: ${(error as Error).message.slice(0, 120)}`);
@@ -269,7 +287,7 @@ export async function cutClip(
       rmSync(bodyFile, { force: true });
     }
   }
-  return { layout, title, duration: total };
+  return { rejected: false as const, layout, title, duration: total, judgement };
 }
 
 // The 16 kHz mono speech track as loudness frames, for finding shouts and hits.

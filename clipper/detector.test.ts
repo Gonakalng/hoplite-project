@@ -24,6 +24,30 @@ test("steady chat never fires", () => {
   assert.deepEqual(feed(make(), 0, 600, 2), []);
 });
 
+test("one viewer spamming is not a chat surge", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  const fired: number[] = [];
+  for (let s = 120; s < 140; s++) {
+    for (let i = 0; i < 8; i++) d.addChatMessage("ааааа", s * 1000 + i, "spammer");
+    d.addChatMessage("hi", s * 1000 + 500);
+    if (d.tickChat(s * 1000 + 999)) fired.push(s);
+  }
+  assert.deepEqual(fired, []);
+});
+
+test("a repeated copypasta barely counts", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  const pasta = "это очень длинная копипаста которую все вставляют в чат снова и снова";
+  const fired: number[] = [];
+  for (let s = 120; s < 140; s++) {
+    for (let i = 0; i < 8; i++) d.addChatMessage(pasta, s * 1000 + i, `u${s}-${i}`);
+    if (d.tickChat(s * 1000 + 999)) fired.push(s);
+  }
+  assert.deepEqual(fired, []);
+});
+
 test("a chat spike fires once, then cooldown holds", () => {
   const d = make();
   feed(d, 0, 120, 1);

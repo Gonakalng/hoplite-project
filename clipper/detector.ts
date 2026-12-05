@@ -11,7 +11,9 @@ const median = (values: number[]) => {
 // busier than usual, and the stream suddenly getting much louder than usual.
 // Time is passed in so the logic can be tested without waiting.
 export class HighlightDetector {
-  private chatBuckets = new Map<number, number>();
+  // Messages still inside the chat window, for counting who reacted.
+  private chatRecent: { second: number; user: string; weight: number; text: string }[] = [];
+  private anonymous = 0;
   private chatHistory: number[] = [];
   private chatStartedAt: number | null = null;
   private loudness: number[] = [];
@@ -51,16 +53,19 @@ export class HighlightDetector {
     while (log.length && log[0].at < now - HighlightDetector.KEEP_MS) log.shift();
   }
 
-  addChatMessage(text: string, at: number) {
+  addChatMessage(text: string, at: number, user?: string) {
     // Bot commands ("!уволен", "!song") are spam from one viewer, not a reaction.
     if (text.trimStart().startsWith("!")) return;
     this.chatLog.push({ at, text: text.slice(0, 200) });
     this.prune(this.chatLog, at);
     const lower = text.toLowerCase();
+    const norm = lower.replace(/[^\p{L}\p{N}]/gu, "");
+    // A long pasted text repeated by others is a copypasta, not a reaction.
+    const pasta = norm.length >= 40 && this.chatRecent.some((m) => m.text === norm);
     // A message with a reaction keyword counts double.
-    const weight = this.keywords.some((k) => lower.includes(k)) ? 2 : 1;
+    const weight = pasta ? 0.25 : this.keywords.some((k) => lower.includes(k)) ? 2 : 1;
     const second = Math.floor(at / 1000);
-    this.chatBuckets.set(second, (this.chatBuckets.get(second) ?? 0) + weight);
+    this.chatRecent.push({ second, user: user ?? `#${this.anonymous++}`, weight, text: norm });
   }
 
   // Call once a second.
@@ -69,11 +74,15 @@ export class HighlightDetector {
     if (!chat.enabled) return null;
     this.chatStartedAt ??= now;
     const nowSecond = Math.floor(now / 1000);
-    let window = 0;
-    for (const [second, count] of this.chatBuckets) {
-      if (second <= nowSecond - chat.windowSeconds) this.chatBuckets.delete(second);
-      else if (second <= nowSecond) window += count;
+    this.chatRecent = this.chatRecent.filter((m) => m.second > nowSecond - chat.windowSeconds);
+    // One viewer spamming is not the whole chat reacting: each viewer counts
+    // for at most two messages per window.
+    const perUser = new Map<string, number>();
+    for (const m of this.chatRecent) {
+      if (m.second <= nowSecond) perUser.set(m.user, (perUser.get(m.user) ?? 0) + m.weight);
     }
+    let window = 0;
+    for (const w of perUser.values()) window += Math.min(2, w);
     const baseline = this.chatHistory.length
       ? this.chatHistory.reduce((a, b) => a + b, 0) / this.chatHistory.length
       : 0;
