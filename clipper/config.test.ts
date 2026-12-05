@@ -47,11 +47,25 @@ test("an old config moves to longer recording around moments, keeping what the u
     clip: { preRollSeconds: 25, postRollSeconds: 30, minSeconds: 10 },
     channels: [{ url: "https://twitch.tv/dmitry_lixxx", settings: { clip: { minSeconds: 10, maxSeconds: 40 } } }],
   });
-  assert.equal(config.version, 2);
+  assert.equal(config.version, 3);
   assert.equal(config.clip.preRollSeconds, 45);
   assert.equal(config.clip.postRollSeconds, 30);
   assert.equal(config.clip.minSeconds, 15);
   assert.deepEqual(config.channels[0].settings?.clip, { minSeconds: 15, maxSeconds: 40 });
   // Once saved as version 2, values are left alone.
   assert.equal(normalizeConfig({ version: 2, clip: { preRollSeconds: 25 } }).clip.preRollSeconds, 25);
+});
+
+test("an old chat floor of 15 or 25 messages drops to 6 so small streams can trigger", () => {
+  const config = normalizeConfig({
+    version: 2,
+    detector: { chat: { minMessages: 25 } },
+    channels: [
+      { url: "https://twitch.tv/small", settings: { detector: { chat: { minMessages: 15 } } } },
+      { url: "https://twitch.tv/custom", settings: { detector: { chat: { minMessages: 40 } } } },
+    ],
+  });
+  assert.equal(config.detector.chat.minMessages, 6);
+  assert.equal(config.channels[0].settings?.detector?.chat?.minMessages, 6);
+  assert.equal(config.channels[1].settings?.detector?.chat?.minMessages, 40);
 });

@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { Config } from "./config.ts";
 
 type Message = { role: "system" | "user"; content: string };
@@ -16,7 +20,7 @@ export async function localModels(url: string): Promise<string[]> {
   try {
     response = await fetch(`${url}/models`, { signal: AbortSignal.timeout(5000) });
   } catch {
-    throw new Error("LM Studio не отвечает: запустите его и включите сервер (вкладка Developer → Start Server)");
+    throw new Error("LM Studio не отвечает: откройте LM Studio, слева вкладка Developer, вверху включите переключатель сервера (Start server)");
   }
   if (!response.ok) throw new Error(`LM Studio ответил ${response.status}`);
   const data = (await response.json()) as { data?: { id?: string }[] };
@@ -34,12 +38,36 @@ export function pickModel(wanted: string, ids: string[]): string | null {
 // Whether the local model can be used right now, for the panel.
 export async function localStatus(ai: Config["ai"]): Promise<{ ok: boolean; model: string | null; error: string | null }> {
   try {
-    const model = pickModel(ai.model, await localModels(ai.url));
-    if (!model) return { ok: false, model: null, error: "в LM Studio нет ни одной модели: скачайте Qwen2.5 7B Instruct" };
+    let ids: string[];
+    try {
+      ids = await localModels(ai.url);
+    } catch (error) {
+      // Installed but the server is off: switch it on the way the app's own
+      // command line does, then ask again.
+      if (!startLmStudioServer()) throw error;
+      await new Promise((r) => setTimeout(r, 3000));
+      ids = await localModels(ai.url);
+    }
+    const model = pickModel(ai.model, ids);
+    if (!model) return { ok: false, model: null, error: "в LM Studio нет ни одной модели: скачайте Qwen2.5 7B Instruct (вкладка поиска моделей)" };
     return { ok: true, model, error: null };
   } catch (error) {
     return { ok: false, model: null, error: (error as Error).message };
   }
+}
+
+let lastStartTry = 0;
+function startLmStudioServer() {
+  if (Date.now() - lastStartTry < 5 * 60_000) return false;
+  lastStartTry = Date.now();
+  const exe = process.platform === "win32" ? "lms.exe" : "lms";
+  const candidates = [path.join(os.homedir(), ".lmstudio", "bin", exe), path.join(os.homedir(), ".cache", "lm-studio", "bin", exe), "lms"];
+  for (const cmd of candidates) {
+    if (cmd !== "lms" && !existsSync(cmd)) continue;
+    const result = spawnSync(cmd, ["server", "start"], { windowsHide: true, timeout: 60_000, encoding: "utf8" });
+    if (!result.error && result.status === 0) return true;
+  }
+  return false;
 }
 
 // Asks a chat model with the OpenAI API: the local one from the settings

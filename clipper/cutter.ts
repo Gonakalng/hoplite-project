@@ -5,9 +5,11 @@ import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
 import { finishClip } from "./finish.ts";
 import { type AiEdit, aiEdit, combine, judgeMoment, type Judgement } from "./judge.ts";
-import { chooseLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
+import { chooseLayout, fidgetLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, OUT_W, titleY } from "./layout.ts";
+import { renderFidget } from "./fidget.ts";
+import type { Box } from "./face.ts";
 import type { Segment } from "./recorder.ts";
-import { aiTitle, type AudioFrames, type ChatLine, isSwear, type Loudness, maskSwears, pcmFrames, planEdit, type Sound, storyTitle } from "./story.ts";
+import { aiTitle, type AudioFrames, type ChatLine, isSwear, type Loudness, maskSwears, mapTime, pcmFrames, planEdit, type Sound, storyTitle } from "./story.ts";
 import { captionsToAss, fontsDir, transcribeClip, writeAss } from "./subtitles.ts";
 import { run } from "./tools.ts";
 
@@ -55,6 +57,19 @@ async function detectLayout(opts: Source): Promise<Layout> {
     return { kind: "blur" };
   }
   const { cwd, offset, duration, input } = source(opts);
+  if (config.clip.layout === "fidget") {
+    let faces: Box[] = [];
+    let aspect = 16 / 9;
+    try {
+      const found = await facesInClip({ ffmpeg: opts.ffmpeg, cwd, input, offset, duration });
+      faces = findWebcamFaces(found.frames);
+      aspect = found.aspect;
+    } catch (error) {
+      log(`не удалось найти лицо: ${(error as Error).message}`);
+    }
+    log(faces.length ? "сверху камера по лицу, снизу залипалка" : "лицо не найдено: сверху середина кадра, снизу залипалка");
+    return fidgetLayout(faces, aspect);
+  }
   let layout: Layout = { kind: "blur" };
   if (config.clip.layout === "auto") {
     try {
@@ -96,11 +111,32 @@ function imageFile(config: Config) {
   return existsSync(file) ? file : null;
 }
 
-// The picture as a second input, as long as the clip: a single frame would
-// end the stack before the stream's first frame arrives.
-function imageInput(layout: Layout, config: Config, seconds: number) {
+// The picture (or the animation) as a second input, as long as the clip: a
+// single frame would end the stack before the stream's first frame arrives.
+function imageInput(layout: Layout, config: Config, seconds: number, fidget: string | null = null) {
+  if (layout.kind === "fidget" && fidget) return ["-i", fidget];
   if (layout.kind !== "image") return [];
   return ["-loop", "1", "-t", seconds.toFixed(2), "-i", imageFile(config)!];
+}
+
+// The animation under a webcam-only stream, as a file in the buffer folder.
+async function makeFidget(opts: Source, layout: Layout, name: string, seconds: number, seed: number, timeAt?: (s: number) => number) {
+  if (layout.kind !== "fidget") return null;
+  const { cwd } = source(opts);
+  const started = Date.now();
+  await renderFidget({
+    ffmpeg: opts.ffmpeg,
+    cwd,
+    out: name,
+    width: OUT_W,
+    height: OUT_H - layout.camH,
+    seconds,
+    style: opts.config.clip.fidget,
+    seed,
+    timeAt,
+  });
+  opts.log(`залипалка готова за ${Math.round((Date.now() - started) / 1000)} с`);
+  return name;
 }
 
 export async function cutClip(
@@ -264,7 +300,7 @@ export async function cutClip(
         highlight: config.subtitles.highlight,
         titleStyle: config.clip.titleStyle,
         watermark: config.clip.watermark ? opts.channel : undefined,
-        titleBelow: layout.kind === "split" || layout.kind === "image",
+        titleBelow: layout.kind === "split" || layout.kind === "image" || layout.kind === "fidget",
         titleY: titleY(layout),
       }),
     );
@@ -284,13 +320,23 @@ export async function cutClip(
     : "";
 
   opts.onStage?.("монтирую");
+  let fidget: string | null = null;
   try {
+    if (layout.kind === "fidget") {
+      opts.onStage?.("рисую залипалку");
+      // Continuous over the pauses cut later: each frame shows the animation
+      // at the time it will have in the finished clip.
+      const kept = plan.keep.map(([a, b]) => [shift(a), shift(b)] as [number, number]);
+      const timeAt = config.clip.smartCut ? (s: number) => mapTime(kept, s * 1000) / 1000 : undefined;
+      fidget = await makeFidget(opts, layout, `${base}.fidget.mp4`, duration, opts.at % 2147483647, timeAt);
+      opts.onStage?.("монтирую");
+    }
     await run(
       opts.ffmpeg,
       [
         "-hide_banner", "-loglevel", "error", "-y",
         ...seek,
-        ...imageInput(layout, config, duration),
+        ...imageInput(layout, config, duration, fidget),
         "-filter_complex", layoutFilter(layout, subtitles) + audioGraph,
         "-map", "[v]",
         "-map", bleeps.length ? "[a]" : "0:a:0?",
@@ -304,6 +350,7 @@ export async function cutClip(
     );
   } finally {
     rmSync(path.join(cwd, `${base}.ass`), { force: true });
+    if (fidget) rmSync(path.join(cwd, fidget), { force: true });
   }
 
   let total = duration;
@@ -370,18 +417,21 @@ export async function previewFrame(opts: Source & { out: string }) {
       titleAnimation: config.clip.titleAnimation,
       titleStyle: config.clip.titleStyle,
       watermark: config.clip.watermark ? opts.channel : undefined,
-      titleBelow: layout.kind === "split" || layout.kind === "image",
+      titleBelow: layout.kind === "split" || layout.kind === "image" || layout.kind === "fidget",
       titleY: titleY(layout),
     }),
   );
+  let fidget: string | null = null;
   try {
+    // A few seconds in, so the preview shows the ball moving, not the start.
+    fidget = await makeFidget(opts, layout, `preview-${Date.now()}.fidget.mp4`, 1, Date.now() % 2147483647, (s) => s + 4);
     await run(
       opts.ffmpeg,
       [
         "-hide_banner", "-loglevel", "error", "-y",
         "-ss", (source(opts).offset + duration / 2).toFixed(2),
         "-i", source(opts).input,
-        ...imageInput(layout, config, duration),
+        ...imageInput(layout, config, duration, fidget),
         "-filter_complex", layoutFilter(layout, `ass=${ass}:fontsdir=fonts`),
         "-map", "[v]",
         "-frames:v", "1",
@@ -392,6 +442,7 @@ export async function previewFrame(opts: Source & { out: string }) {
     );
   } finally {
     rmSync(path.join(cwd, ass), { force: true });
+    if (fidget) rmSync(path.join(cwd, fidget), { force: true });
   }
   return layout;
 }

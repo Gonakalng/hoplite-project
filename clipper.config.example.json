@@ -23,7 +23,7 @@
     "chat": {
       "enabled": true,
       "windowSeconds": 10,
-      "minMessages": 25,
+      "minMessages": 6,
       "multiplier": 4,
       "keywords": [
         "kekw",

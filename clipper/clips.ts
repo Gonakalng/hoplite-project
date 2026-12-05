@@ -11,7 +11,7 @@ export type ClipRecord = {
   reason: string;
   title: string | null;
   durationSeconds: number;
-  layout: "split" | "face" | "blur" | "image";
+  layout: "split" | "face" | "blur" | "image" | "fidget";
   // How good the moment is, 0-10, and why.
   score?: number;
   why?: string[];

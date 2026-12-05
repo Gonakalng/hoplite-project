@@ -546,17 +546,17 @@ form.addEventListener("input", () => {
 const PRESETS = {
   best: {
     "select.enabled": true, "select.roundMinutes": 15, "select.bestPerRound": 1, "select.minScore": 5.5, "select.publishScore": 7.5,
-    "detector.chat.multiplier": 4, "detector.chat.minMessages": 20, "detector.audio.thresholdDb": 12, "detector.sustainSeconds": 4,
+    "detector.chat.multiplier": 4, "detector.chat.minMessages": 10, "detector.audio.thresholdDb": 12, "detector.sustainSeconds": 4,
     "clip.minSeconds": 18, "clip.maxSeconds": 60, "clip.preRollSeconds": 50, "clip.postRollSeconds": 25, "clip.smartCut": true, "clip.title": true,
   },
   balance: {
     "select.enabled": true, "select.roundMinutes": 10, "select.bestPerRound": 2, "select.minScore": 4, "select.publishScore": 7,
-    "detector.chat.multiplier": 3, "detector.chat.minMessages": 15, "detector.audio.thresholdDb": 10, "detector.sustainSeconds": 4,
+    "detector.chat.multiplier": 3, "detector.chat.minMessages": 6, "detector.audio.thresholdDb": 10, "detector.sustainSeconds": 4,
     "clip.minSeconds": 15, "clip.maxSeconds": 60, "clip.preRollSeconds": 45, "clip.postRollSeconds": 20, "clip.smartCut": true, "clip.title": true,
   },
   many: {
     "select.enabled": true, "select.roundMinutes": 10, "select.bestPerRound": 4, "select.minScore": 3, "select.publishScore": 6.5,
-    "detector.chat.multiplier": 2.2, "detector.chat.minMessages": 8, "detector.audio.thresholdDb": 7, "detector.sustainSeconds": 2,
+    "detector.chat.multiplier": 2.2, "detector.chat.minMessages": 4, "detector.audio.thresholdDb": 7, "detector.sustainSeconds": 2,
     "clip.minSeconds": 15, "clip.maxSeconds": 60, "clip.preRollSeconds": 45, "clip.postRollSeconds": 20, "clip.smartCut": true, "clip.title": true,
   },
 };

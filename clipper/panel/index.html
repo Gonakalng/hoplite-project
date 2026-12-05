@@ -188,6 +188,19 @@
                 <option value="auto">Вебка сверху, игра снизу</option>
                 <option value="blur">Весь кадр на размытом фоне</option>
                 <option value="image">Картинка вместо вебки, игра снизу</option>
+                <option value="fidget">Только вебка: камера сверху, залипалка снизу</option>
+              </select>
+            </label>
+            <label class="row" data-show-if="clip.layout=fidget">
+              <span>Цвет залипалки<small>шарик прыгает в крутящихся кольцах с дыркой: вылетел — кольцо разлетается. Для стримеров, у которых в кадре только вебка</small></span>
+              <select data-path="clip.fidget" data-default="random">
+                <option value="random">Случайный для каждого клипа</option>
+                <option value="neon">Неон</option>
+                <option value="rainbow">Радуга</option>
+                <option value="candy">Конфета</option>
+                <option value="fire">Огонь</option>
+                <option value="ocean">Океан</option>
+                <option value="pastel">Пастель (светлая)</option>
               </select>
             </label>
             <div class="row image-row" data-show-if="clip.layout=image">
@@ -355,11 +368,11 @@
               <span>По всплеску чата <small>только Twitch</small></span>
             </label>
             <label class="row">
-              <span>Минимум сообщений за окно</span>
+              <span>Минимум сообщений за окно<small>нижняя граница для тихих чатов; главное — «во сколько раз больше обычного». 6 подходит и для 200 зрителей, и для 20 000</small></span>
               <input type="number" min="1" max="1000" data-path="detector.chat.minMessages" data-type="number" />
             </label>
             <label class="row">
-              <span>Во сколько раз больше обычного</span>
+              <span>Во сколько раз больше обычного<small>программа сама запоминает, сколько обычно пишет чат этого стримера, и ждёт всплеска во столько раз</small></span>
               <input type="number" min="1.2" max="20" step="0.1" data-path="detector.chat.multiplier" data-type="number" />
             </label>
             <label class="row">

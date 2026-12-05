@@ -1,3 +1,4 @@
+import { FIDGET_STYLES, type FidgetStyle } from "./fidget.ts";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Language, WhisperModel } from "@remotion/install-whisper-cpp";
@@ -25,6 +26,7 @@ export type ChannelSettings = DeepPartial<Pick<Config, "clip" | "subtitles" | "d
 // common: they're about the computer and the language, not the streamer.
 export const CHANNEL_SETTINGS = [
   "clip.layout",
+  "clip.fidget",
   "clip.image",
   "clip.webcamZoom",
   "clip.title",
@@ -91,7 +93,9 @@ export type Config = {
     // "auto": webcam on top and game below when a webcam is found;
     // "blur": always the whole frame over a blurred background;
     // "image": `image` on top instead of a webcam, game below.
-    layout: "auto" | "blur" | "image";
+    layout: "auto" | "blur" | "image" | "fidget";
+    // Colours of the animation under a webcam-only stream ("fidget" layout).
+    fidget: FidgetStyle;
     // File name in <workDir>/images, uploaded from the panel.
     image: string;
     // Name of the moment between webcam and game, taken from what was said.
@@ -189,7 +193,7 @@ export type Config = {
 };
 
 export const defaults: Config = {
-  version: 2,
+  version: 3,
   channels: [],
   workDir: "out/clipper",
   panelPort: 4545,
@@ -197,7 +201,7 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 45, postRollSeconds: 20, minSeconds: 15, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, titleStyle: "plate", watermark: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
+  clip: { preRollSeconds: 45, postRollSeconds: 20, minSeconds: 15, maxSeconds: 60, layout: "auto", fidget: "random", image: "", title: true, titleText: "", titleAnimation: true, titleStyle: "plate", watermark: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
   subtitles: { enabled: true, highlight: true, censor: false, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
@@ -207,7 +211,7 @@ export const defaults: Config = {
       windowSeconds: 10,
       baselineSeconds: 300,
       warmupSeconds: 60,
-      minMessages: 15,
+      minMessages: 6,
       multiplier: 3,
       keywords: [],
     },
@@ -323,7 +327,8 @@ export function normalizeConfig(input: unknown): Config {
       postRollSeconds: num(c.clip.postRollSeconds, d.clip.postRollSeconds, 0, 60),
       maxSeconds: num(c.clip.maxSeconds, d.clip.maxSeconds, 10, 180),
       minSeconds: Math.min(num(c.clip.minSeconds, d.clip.minSeconds, 5, 60), num(c.clip.maxSeconds, d.clip.maxSeconds, 10, 180)),
-      layout: oneOf(c.clip.layout, ["auto", "blur", "image"], d.clip.layout),
+      layout: oneOf(c.clip.layout, ["auto", "blur", "image", "fidget"], d.clip.layout),
+      fidget: oneOf(c.clip.fidget, FIDGET_STYLES, d.clip.fidget),
       image: imageName(c.clip.image),
       title: bool(c.clip.title, d.clip.title),
       titleText: str(c.clip.titleText, d.clip.titleText, 60).trim(),
@@ -407,21 +412,40 @@ const aiUrl = (v: unknown) => {
   return /^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url) ? url : null;
 };
 
-// Version 1 recorded 25 s before and 10 s after a moment and allowed 10 s
-// clips: too little for a story. Values still at those old defaults move to
-// the new ones; anything the user changed stays.
+// Saved configs move to the current defaults where they still hold an old
+// default; anything the user changed stays.
+//  v1 → v2: 25 s before and 10 s after a moment and 10 s clips were too little
+//           for a story.
+//  v2 → v3: at least 15 (or 25 in the example file) chat messages per window
+//           kept small streams from ever triggering; the multiplier over the
+//           channel's usual rate is what matters, the floor only guards dead chats.
 function migrate(input: unknown): unknown {
-  if (!isObject(input) || (typeof input.version === "number" && input.version >= 2)) return input;
-  const clip = isObject(input.clip) ? { ...input.clip } : {};
-  const old: Record<string, [number, number]> = { preRollSeconds: [25, 45], postRollSeconds: [10, 20], minSeconds: [10, 15] };
-  for (const [key, [was, now]] of Object.entries(old)) if (clip[key] === was) clip[key] = now;
-  const migrateChannel = (ch: unknown) => {
-    if (!isObject(ch) || !isObject(ch.settings) || !isObject(ch.settings.clip)) return ch;
-    const own = { ...ch.settings.clip };
-    for (const [key, [was, now]] of Object.entries(old)) if (own[key] === was) own[key] = now;
-    return { ...ch, settings: { ...ch.settings, clip: own } };
+  const version = isObject(input) && typeof input.version === "number" ? input.version : 1;
+  if (!isObject(input) || version >= 3) return input;
+  const steps: { path: string[]; from: number[]; to: number; since: number }[] = [
+    { path: ["clip", "preRollSeconds"], from: [25], to: 45, since: 2 },
+    { path: ["clip", "postRollSeconds"], from: [10], to: 20, since: 2 },
+    { path: ["clip", "minSeconds"], from: [10], to: 15, since: 2 },
+    { path: ["detector", "chat", "minMessages"], from: [15, 25], to: 6, since: 3 },
+  ];
+  const apply = (obj: Record<string, unknown>) => {
+    const out = structuredClone(obj);
+    for (const step of steps) {
+      if (version >= step.since) continue;
+      let node: unknown = out;
+      for (const key of step.path.slice(0, -1)) node = isObject(node) ? node[key] : undefined;
+      const last = step.path.at(-1)!;
+      if (isObject(node) && step.from.includes(node[last] as number)) node[last] = step.to;
+    }
+    return out;
   };
-  return { ...input, clip, channels: Array.isArray(input.channels) ? input.channels.map(migrateChannel) : input.channels };
+  const migrated = apply(input);
+  if (Array.isArray(migrated.channels)) {
+    migrated.channels = migrated.channels.map((ch) =>
+      isObject(ch) && isObject(ch.settings) ? { ...ch, settings: apply(ch.settings) } : ch,
+    );
+  }
+  return migrated;
 }
 
 // Only Telegram links, since the panel opens it in a new tab. "@name" and

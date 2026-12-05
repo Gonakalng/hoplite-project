@@ -19,7 +19,24 @@ export type Layout =
   | { kind: "blur" }
   // A picture chosen in the panel instead of a webcam, game below. The
   // picture is the second ffmpeg input.
-  | { kind: "image"; camH: number };
+  | { kind: "image"; camH: number }
+  // Webcam-only stream: the camera on top, a satisfying animation below
+  // (the second ffmpeg input).
+  | { kind: "fidget"; cam: Rect; camH: number };
+
+// Height of the camera over the animation: the face is the main thing.
+export const FIDGET_CAM_H = 1000;
+
+// The part of a 16:9 (or any) camera frame that fills the top panel, around the faces.
+export function fidgetLayout(faces: Box[], aspect: number): Layout {
+  const camH = FIDGET_CAM_H;
+  const w = Math.min(1, OUT_W / camH / aspect);
+  const h = Math.min(1, (w * aspect * camH) / OUT_W);
+  if (faces.length === 0) return { kind: "fidget", camH, cam: { x: (1 - w) / 2, y: (1 - h) / 2, w, h } };
+  const cx = faces.reduce((s, f) => s + f.x + f.w / 2, 0) / faces.length;
+  const cy = faces.reduce((s, f) => s + f.y + f.h / 2, 0) / faces.length;
+  return { kind: "fidget", camH, cam: { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h * 0.42, 0, 1 - h), w, h } };
+}
 
 // Height of the picture panel: like a typical webcam panel.
 export const IMAGE_H = 760;
@@ -160,6 +177,12 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
       );
     case "face":
       return `[0:v]${crop(layout.crop)},scale=${OUT_W}:${OUT_H}:flags=lanczos,setsar=1${subs}[v]`;
+    case "fidget":
+      return (
+        `[0:v]${crop(layout.cam)},scale=${OUT_W}:${layout.camH}:flags=lanczos,format=yuv420p,setsar=1[top];` +
+        `[1:v]scale=${OUT_W}:${OUT_H - layout.camH},format=yuv420p,setsar=1[bottom];` +
+        `[top][bottom]vstack=shortest=1${subs}[v]`
+      );
     case "blur":
       // The game a bit cropped at the sides so it fills more of the phone,
       // over a dark blurred copy, slightly above centre to leave room for captions.
@@ -189,7 +212,7 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
 // Where the moment's name goes: on the seam between webcam and game, or just
 // above the picture in the other layouts.
 export const titleY = (layout: Layout) =>
-  layout.kind === "split" || layout.kind === "image"
+  layout.kind === "split" || layout.kind === "image" || layout.kind === "fidget"
     ? layout.camH
     : layout.kind === "blur"
       ? BLUR_GAME_Y - 100
