@@ -17,6 +17,7 @@ import {
 import { cutClip, previewFrame } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
 import { pickBest } from "./judge.ts";
+import { localStatus } from "./llm.ts";
 import { meanVolume, Recorder } from "./recorder.ts";
 import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
@@ -315,11 +316,12 @@ export class ClipperApp {
   config: Config;
   tools: Tools | null = null;
   // warning: something works badly but clips still get made (e.g. no speech recognition).
-  setup: { ready: boolean; message: string; error: string | null; warning: string | null } = {
+  setup: { ready: boolean; message: string; error: string | null; warning: string | null; ai: { ok: boolean; model: string | null; error: string | null } | null } = {
     ready: false,
     message: "Готовлюсь к запуску...",
     error: null,
     warning: null,
+    ai: null,
   };
   logs: LogLine[] = [];
   clips: ClipStore;
@@ -371,6 +373,17 @@ export class ClipperApp {
     this.changed();
   }
 
+  // Whether LM Studio answers and with which model, shown in the panel so
+  // "the model does nothing" can't happen silently.
+  async checkAi() {
+    const before = JSON.stringify(this.setup.ai);
+    const status = this.config.ai.enabled ? await localStatus(this.config.ai) : null;
+    if (JSON.stringify(status) === before) return;
+    this.setup.ai = status;
+    if (status) this.log(null, status.ok ? `Нейросеть подключена: ${status.model}` : `Нейросеть не работает: ${status.error}`);
+    this.changed();
+  }
+
   private setStage(message: string) {
     this.setup.message = message;
     this.log(null, message);
@@ -395,6 +408,8 @@ export class ClipperApp {
       }
       this.setup.ready = true;
       this.setStage("Готово, слежу за каналами");
+      void this.checkAi();
+      setInterval(() => void this.checkAi(), 30_000).unref();
       for (const channel of this.config.channels) if (!channel.paused) this.startChannel(channel);
     } catch (error) {
       this.setup.error = (error as Error).message;
@@ -482,6 +497,7 @@ export class ClipperApp {
     for (const runner of this.channels.values()) runner.detector.setOptions(runner.config.detector);
     saveConfig(this.config);
     this.log(null, "Настройки сохранены");
+    void this.checkAi();
     if (this.setup.ready && next.subtitles.model !== previousModel) {
       this.log(null, `Скачиваю модель распознавания ${next.subtitles.model}...`);
       ensureWhisper(next.subtitles.model).then(

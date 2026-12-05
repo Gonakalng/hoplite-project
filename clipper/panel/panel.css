@@ -477,3 +477,9 @@ legend + .own-row { border-top: 0; }
 .preset { display: grid; gap: 3px; text-align: left; padding: 12px 14px; height: auto; white-space: normal; }
 .preset small { opacity: 0.75; font-weight: 400; }
 .preset.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-banner { display: flex; gap: 12px; align-items: center; margin: 0 0 16px; padding: 10px 16px; border-radius: 12px; border: 1px solid rgb(61 220 132 / 0.6); background: rgb(61 220 132 / 0.12); color: var(--text); font-size: 14px; line-height: 1.45; }
+.ai-banner[hidden] { display: none; }
+.ai-banner.bad { border-color: #f2b84b; background: rgb(242 184 75 / 0.14); }
+.clip-why { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.clip-why:empty { display: none; }
+.howto .note { margin: 0 0 10px; color: var(--muted); font-size: 13px; }

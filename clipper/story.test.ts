@@ -126,11 +126,12 @@ test("the title is the emotional line chat reacted to, not just the nearest one"
   assert.equal(title, "НЕТ НЕТ НЕТ, ЭТО НЕВОЗМОЖНО!");
 });
 
-test("chat memes never become the title; without speech there is none", () => {
+test("chat memes never become the title; without speech it comes from chat's reaction", () => {
   const chat = chatBurst(40_000, 20_000, "УВОЛЕН");
   assert.equal(chatMood(chatBurst(40_000, 20_000, "КЛАТЧЧЧЧ"), 20_000, 40_000), "hype");
   const { title } = storyTitle({ windowMs: 40_000, captions: [], chat, loudness: [], peakMs: 21_000, mood: null });
-  assert.equal(title, null);
+  assert.equal(title, "ЧТО ТУТ ПРОИЗОШЛО?!");
+  assert.equal(storyTitle({ windowMs: 40_000, captions: [], chat, loudness: [], peakMs: 21_000, mood: "laugh" }).title, "ЧАТ ЛЁГ ОТ СМЕХА");
 });
 
 // The bratishkinoff clip: a remark, then chat spams "УВОЛЕН". The title is

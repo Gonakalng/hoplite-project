@@ -217,6 +217,8 @@ export function planEdit(
     minSeconds?: number;
     maxSeconds: number;
     smart: boolean;
+    // Start and end picked elsewhere (the language model); only pauses are cut.
+    bounds?: [number, number];
   },
 ): EditPlan {
   const { windowMs, captions } = opts;
@@ -241,31 +243,43 @@ export function planEdit(
     .sort((a, b) => b.v - a.v)
     .map((r) => KIND_NAMES[r.k]);
 
-  if (!opts.smart) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score, reasons };
+  if (!opts.smart && !opts.bounds) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score, reasons };
 
   const minMs = Math.max(5, opts.minSeconds ?? 10) * 1000;
-  // Start: the start of a phrase 4-12 s before the peak, closest to 7 s:
-  // enough to see what it's about, not enough to get bored.
   const phrases = sentences(captions);
-  const target = peakMs - 7_000;
-  const starts = phrases.map((s) => s.startMs).filter((ms) => ms >= peakMs - 12_000 && ms <= peakMs - 4_000);
-  let startMs = starts.length
-    ? starts.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a)) - 200
-    : target;
-  const cutWord = captions.find((w) => w.startMs <= startMs && w.endMs >= startMs);
-  if (cutWord) startMs = cutWord.startMs - 200;
-  startMs = Math.max(0, startMs);
+  let startMs: number;
+  let endMs: number;
+  if (opts.bounds) {
+    // Chosen by the language model from what was said.
+    [startMs, endMs] = opts.bounds;
+    if (!opts.smart) return { startMs, endMs, peakMs, keep: [[startMs, endMs]], mood, score, reasons };
+  } else {
+    // Start: where the story begins. The first phrase after a pause 6-20 s
+    // before the peak, closest to 10 s: a viewer who didn't watch the stream
+    // needs the setup to get the payoff.
+    const target = peakMs - 10_000;
+    const starts = phrases
+      .filter((s, i) => s.startMs >= peakMs - 20_000 && s.startMs <= peakMs - 6_000 && (i === 0 || s.startMs - phrases[i - 1].endMs > 700))
+      .map((s) => s.startMs);
+    startMs = starts.length ? starts.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a)) - 200 : target;
+    const cutWord = captions.find((w) => w.startMs <= startMs && w.endMs >= startMs);
+    if (cutWord) startMs = cutWord.startMs - 200;
+    startMs = Math.max(0, startMs);
 
-  // End: once the reaction has calmed down, after the line being said.
-  let endMs = windowMs;
-  for (let i = peak + 2; i < n - 1; i++) {
-    if (curve[i] < curve[peak] * 0.35 && curve[i + 1] < curve[peak] * 0.35) {
-      endMs = i * 1000 + 800;
-      break;
+    // End: once the reaction has calmed down, after the line being said,
+    // and on while the streamer keeps talking about it.
+    endMs = windowMs;
+    for (let i = peak + 2; i < n - 1; i++) {
+      if (curve[i] < curve[peak] * 0.35 && curve[i + 1] < curve[peak] * 0.35) {
+        endMs = i * 1000 + 800;
+        break;
+      }
+    }
+    const calm = endMs;
+    for (const s of phrases) {
+      if (s.startMs < endMs + 700 && s.endMs > endMs && s.endMs - calm < 10_000) endMs = s.endMs + 300;
     }
   }
-  const phraseAtEnd = phrases.find((s) => s.startMs < endMs && s.endMs > endMs && s.endMs - endMs < 4000);
-  if (phraseAtEnd) endMs = phraseAtEnd.endMs + 300;
   endMs = Math.min(windowMs, endMs, startMs + opts.maxSeconds * 1000);
   // Too short to make sense of: more setup first, then more after.
   if (endMs - startMs < minMs) {
@@ -346,7 +360,7 @@ function candidates(s: Sentence) {
 // Up to about three lines at title size: long enough to say what happened.
 const TITLE_CHARS = 44;
 
-function fit(text: string, maxChars = 30) {
+export function fit(text: string, maxChars = 30) {
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const kept: string[] = [];
   for (const word of words.slice(0, 9)) {
@@ -397,8 +411,18 @@ export function storyTitle(opts: Inputs & { peakMs: number; mood: Mood | null })
   }
   if (best && best.score >= 1) return { title: fit(best.text, TITLE_CHARS), why: "самая яркая фраза стримера в момент" };
   const nearest = momentTitle(opts.captions, opts.peakMs, 9, TITLE_CHARS);
-  return { title: nearest, why: nearest ? "фраза стримера рядом с моментом" : "в момент никто не говорил" };
+  if (nearest) return { title: nearest, why: "фраза стримера рядом с моментом" };
+  // Nobody spoke (or speech wasn't recognised): a clip still needs a hook.
+  return { title: MOOD_TITLES[opts.mood ?? "none"], why: "по реакции чата" };
 }
+
+const MOOD_TITLES: Record<Mood | "none", string> = {
+  laugh: "ЧАТ ЛЁГ ОТ СМЕХА",
+  hype: "ЭТО БЫЛО МОЩНО",
+  fail: "НУ И ПРОВАЛ...",
+  shock: "ЧАТ В ШОКЕ",
+  none: "ЧТО ТУТ ПРОИЗОШЛО?!",
+};
 
 // Swear words, for "Закрывать мат": matched on the start of a word or on
 // roots that turn up inside words ("нахуй", "заебал").

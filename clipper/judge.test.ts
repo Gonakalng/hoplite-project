@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
-import { aiJudge, combine, judgeMoment, pickBest } from "./judge.ts";
+import { aiEdit, combine, judgeMoment, pickBest } from "./judge.ts";
+import { localStatus, pickModel } from "./llm.ts";
 import type { ChatLine, EditPlan } from "./story.ts";
 
 const plan = (score: number): EditPlan => ({
@@ -66,16 +67,22 @@ test("a round keeps the best few above the bar", () => {
 });
 
 // A stand-in for LM Studio's OpenAI-style server.
-async function fakeModel(reply: string) {
+async function fakeModel(reply: string, models = ["qwen2.5-7b-instruct", "text-embedding-nomic"]) {
   const { createServer } = await import("node:http");
-  const seen: { model?: string; auth?: string } = {};
+  const seen: { model?: string; auth?: string; prompt?: string } = {};
   const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url?.endsWith("/models")) {
+      res.end(JSON.stringify({ data: models.map((id) => ({ id })) }));
+      return;
+    }
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      seen.model = JSON.parse(body).model;
+      const parsed = JSON.parse(body);
+      seen.model = parsed.model;
+      seen.prompt = parsed.messages.at(-1).content;
       seen.auth = req.headers.authorization;
-      res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ choices: [{ message: { content: reply } }] }));
     });
   });
@@ -84,30 +91,53 @@ async function fakeModel(reply: string) {
   return { url: `http://127.0.0.1:${port}/v1`, seen, close: () => server.close() };
 }
 
-test("the local model's score is read from its answer", async () => {
-  const fake = await fakeModel('<think>хм</think>Ответ: {"score": 8, "why": "стример упал со стула"}');
+const window = {
+  windowMs: 70_000,
+  peakMs: 40_000,
+  captions: [...say(["смотрите", "сейчас", "я", "прыгну", "через", "забор"], 20_000), ...say(["ахахах", "я", "упал", "в", "яму"], 38_000)],
+  chat: chat(20),
+  minSeconds: 15,
+  maxSeconds: 60,
+  wantTitle: true,
+};
+
+test("the local model picks the story's start and end, scores and names it", async () => {
+  const fake = await fakeModel('<think>хм</think>Вот: {"start": 19, "end": 47, "score": 8.5, "title": "Прыгнул через забор и упал в яму", "why": "неожиданное падение"}');
   try {
-    const result = await aiJudge({
-      ai: { enabled: true, url: fake.url, model: "qwen2.5-7b-instruct" },
-      plan: plan(2),
-      captions: say(["ну", "всё", "я", "упал"], 20_000),
-      chat: chat(10),
-      auto: { score: 5, why: [] },
-      log: () => {},
-    });
-    assert.deepEqual(result, { score: 8, why: "стример упал со стула" });
+    // A name typed loosely still finds the model LM Studio has.
+    const edit = await aiEdit({ ...window, ai: { enabled: true, url: fake.url, model: "Qwen2.5 7B" }, log: () => {} });
+    assert.ok(edit);
     assert.equal(fake.seen.model, "qwen2.5-7b-instruct");
     assert.equal(fake.seen.auth, undefined);
+    assert.match(fake.seen.prompt!, /\[20-22\] смотрите сейчас я прыгну через забор/);
+    // Snapped to the phrase that starts at 20 s, 28 s long.
+    assert.equal(edit.startMs, 19_800);
+    assert.ok(edit.endMs - edit.startMs >= 26_000 && edit.endMs - edit.startMs <= 29_000, `${edit.startMs}-${edit.endMs}`);
+    assert.equal(edit.score, 8.5);
+    assert.equal(edit.title, "ПРЫГНУЛ ЧЕРЕЗ ЗАБОР И УПАЛ В ЯМУ");
   } finally {
     fake.close();
   }
 });
 
-test("a model that is off or down leaves the rules alone", async () => {
-  const off = await aiJudge({ ai: { enabled: false, url: "http://127.0.0.1:9/v1", model: "x" }, plan: plan(2), captions: [], chat: [], auto: { score: 5, why: [] }, log: () => {} });
-  assert.equal(off, null);
+test("a clip the model makes too short is stretched to the shortest length", async () => {
+  const fake = await fakeModel('{"start": 38, "end": 41, "score": 6, "title": "Упал", "why": "x"}', ["model-a"]);
+  try {
+    const edit = await aiEdit({ ...window, ai: { enabled: true, url: fake.url, model: "other" }, log: () => {} });
+    assert.ok(edit);
+    assert.equal(fake.seen.model, "model-a");
+    assert.ok(edit.endMs - edit.startMs >= 15_000);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a model that is off or down leaves the rules alone, and the panel says why", async () => {
+  assert.equal(await aiEdit({ ...window, ai: { enabled: false, url: "http://127.0.0.1:9/v1", model: "x" }, log: () => {} }), null);
   const lines: string[] = [];
-  const down = await aiJudge({ ai: { enabled: true, url: "http://127.0.0.1:9/v1", model: "x" }, plan: plan(2), captions: [], chat: [], auto: { score: 5, why: [] }, log: (m) => lines.push(m) });
-  assert.equal(down, null);
-  assert.match(lines[0], /LM Studio запущен/);
+  assert.equal(await aiEdit({ ...window, ai: { enabled: true, url: "http://127.0.0.1:9/v1", model: "x" }, log: (m) => lines.push(m) }), null);
+  assert.match(lines[0], /LM Studio не отвечает/);
+  const status = await localStatus({ enabled: true, url: "http://127.0.0.1:9/v1", model: "x" });
+  assert.equal(status.ok, false);
+  assert.equal(pickModel("x", []), null);
 });

@@ -70,6 +70,8 @@ export const TIKTOK_PRIVACY = ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_O
 export type TiktokPrivacy = (typeof TIKTOK_PRIVACY)[number];
 
 export type Config = {
+  // Bumped when defaults change in a way saved configs should pick up.
+  version: number;
   channels: ChannelConfig[];
   workDir: string;
   // The control panel at http://127.0.0.1:<panelPort>.
@@ -187,6 +189,7 @@ export type Config = {
 };
 
 export const defaults: Config = {
+  version: 2,
   channels: [],
   workDir: "out/clipper",
   panelPort: 4545,
@@ -194,7 +197,7 @@ export const defaults: Config = {
   segmentSeconds: 2,
   bufferMinutes: 10,
   telegram: "",
-  clip: { preRollSeconds: 25, postRollSeconds: 10, minSeconds: 10, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, titleStyle: "plate", watermark: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
+  clip: { preRollSeconds: 45, postRollSeconds: 20, minSeconds: 15, maxSeconds: 60, layout: "auto", image: "", title: true, titleText: "", titleAnimation: true, titleStyle: "plate", watermark: true, webcamZoom: 1.4, banner: "", bannerSeconds: 3, smartCut: true, punchIn: false, focus: { ...DEFAULT_FOCUS } },
   subtitles: { enabled: true, highlight: true, censor: false, model: "small", language: "ru", font: "Russo One", fontSize: 78 },
   detector: {
     cooldownSeconds: 90,
@@ -295,9 +298,10 @@ export function validChannelUrl(url: string) {
 // Settings from the file or the panel: defaults for anything missing and
 // every value clamped to something the clipper can work with.
 export function normalizeConfig(input: unknown): Config {
-  const c = merge(defaults, input);
+  const c = merge(defaults, migrate(input));
   const d = defaults;
   return {
+    version: d.version,
     channels: (Array.isArray(c.channels) ? c.channels : [])
       .filter((ch): ch is ChannelConfig => isObject(ch) && typeof ch.url === "string" && validChannelUrl(ch.url))
       .map((ch) => {
@@ -402,6 +406,23 @@ const aiUrl = (v: unknown) => {
   const url = typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
   return /^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url) ? url : null;
 };
+
+// Version 1 recorded 25 s before and 10 s after a moment and allowed 10 s
+// clips: too little for a story. Values still at those old defaults move to
+// the new ones; anything the user changed stays.
+function migrate(input: unknown): unknown {
+  if (!isObject(input) || (typeof input.version === "number" && input.version >= 2)) return input;
+  const clip = isObject(input.clip) ? { ...input.clip } : {};
+  const old: Record<string, [number, number]> = { preRollSeconds: [25, 45], postRollSeconds: [10, 20], minSeconds: [10, 15] };
+  for (const [key, [was, now]] of Object.entries(old)) if (clip[key] === was) clip[key] = now;
+  const migrateChannel = (ch: unknown) => {
+    if (!isObject(ch) || !isObject(ch.settings) || !isObject(ch.settings.clip)) return ch;
+    const own = { ...ch.settings.clip };
+    for (const [key, [was, now]] of Object.entries(old)) if (own[key] === was) own[key] = now;
+    return { ...ch, settings: { ...ch.settings, clip: own } };
+  };
+  return { ...input, clip, channels: Array.isArray(input.channels) ? input.channels.map(migrateChannel) : input.channels };
+}
 
 // Only Telegram links, since the panel opens it in a new tab. "@name" and
 // "t.me/name" are completed to a full link.

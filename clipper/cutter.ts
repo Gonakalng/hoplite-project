@@ -4,7 +4,7 @@ import type { Caption } from "@remotion/captions";
 import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
 import { finishClip } from "./finish.ts";
-import { aiJudge, combine, judgeMoment, type Judgement } from "./judge.ts";
+import { type AiEdit, aiEdit, combine, judgeMoment, type Judgement } from "./judge.ts";
 import { chooseLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, titleY } from "./layout.ts";
 import type { Segment } from "./recorder.ts";
 import { aiTitle, type AudioFrames, type ChatLine, isSwear, type Loudness, maskSwears, pcmFrames, planEdit, type Sound, storyTitle } from "./story.ts";
@@ -153,7 +153,7 @@ export async function cutClip(
   }
 
   opts.onStage?.("выбираю самое интересное");
-  const plan = planEdit({
+  const planInput = {
     windowMs,
     atMs: opts.at - opts.from,
     captions,
@@ -165,7 +165,34 @@ export async function cutClip(
     minSeconds: config.clip.minSeconds,
     maxSeconds: config.clip.maxSeconds,
     smart: config.clip.smartCut,
-  });
+  };
+  let plan = planEdit(planInput);
+
+  // With the model on, it is the editor: it reads the whole recording and
+  // picks where the story starts and ends, scores it and names it.
+  let edit: AiEdit | null = null;
+  if (config.ai.enabled) {
+    opts.onStage?.("нейросеть смотрит момент");
+    const started = Date.now();
+    edit = await aiEdit({
+      ai: config.ai,
+      windowMs,
+      peakMs: plan.peakMs,
+      captions,
+      chat,
+      minSeconds: config.clip.minSeconds,
+      maxSeconds: config.clip.maxSeconds,
+      wantTitle: config.clip.title && !config.clip.titleText,
+      log,
+    });
+    if (edit) {
+      log(
+        `нейросеть (${Math.round((Date.now() - started) / 1000)} с): клип ${Math.round(edit.startMs / 1000)}–${Math.round(edit.endMs / 1000)} с, ` +
+          `оценка ${edit.score}${edit.title ? `, «${edit.title}»` : ""}${edit.why ? ` — ${edit.why}` : ""}`,
+      );
+      plan = planEdit({ ...planInput, bounds: [edit.startMs, edit.endMs] });
+    }
+  }
   if (config.clip.smartCut) {
     const pauses = plan.keep.length - 1;
     log(
@@ -180,8 +207,7 @@ export async function cutClip(
   if (config.select.enabled) {
     opts.onStage?.("оцениваю момент");
     const auto = judgeMoment({ plan, windowMs, captions: heard ? captions : null, sounds, chat });
-    const ai = await aiJudge({ ai: config.ai, plan, captions, chat, auto, log });
-    judgement = combine(auto, ai);
+    judgement = combine(auto, edit ? { score: edit.score, why: edit.why } : null);
     log(`оценка момента: ${judgement.score}/10` + (judgement.why.length ? ` (${judgement.why.join(", ")})` : ""));
     if (!opts.manual && judgement.score < config.select.minScore) {
       return { rejected: true as const, judgement };
@@ -201,16 +227,21 @@ export async function cutClip(
   if (config.clip.title && config.clip.titleText) {
     title = config.clip.titleText.toUpperCase();
   } else if (config.clip.title) {
-    try {
-      title = await aiTitle({ captions, chat, peakMs: plan.peakMs, language: config.subtitles.language, ai: config.ai });
-      if (title) log(`название (нейросеть): ${title}`);
-    } catch (error) {
-      log(`нейросеть не ответила, придумываю сам: ${(error as Error).message.slice(0, 120)}`);
+    // One or two words ("ПИАРЩИКИ") don't say what happened.
+    title = edit?.title && edit.title.split(/\s+/).length >= 3 ? edit.title : null;
+    if (!title && !config.ai.enabled) {
+      // No local model: OpenAI names it when there is a key.
+      try {
+        title = await aiTitle({ captions, chat, peakMs: plan.peakMs, language: config.subtitles.language });
+        if (title) log(`название (OpenAI): ${title}`);
+      } catch (error) {
+        log(`OpenAI не ответил, придумываю сам: ${(error as Error).message.slice(0, 120)}`);
+      }
     }
     if (!title) {
       const named = storyTitle({ windowMs, captions, chat, loudness, sounds, audio, focus: config.clip.focus, peakMs: plan.peakMs, mood: plan.mood });
       title = named.title;
-      log(title ? `название: ${title} (${named.why})` : "в момент никто не говорил, клип без названия");
+      log(`название: ${title} (${named.why})`);
     }
   }
   if (title && censor) title = maskSwears(title);

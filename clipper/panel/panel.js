@@ -97,6 +97,14 @@ function renderStatus() {
   const warning = $("#warning");
   warning.hidden = !setup.warning;
   $("span", warning).textContent = setup.warning ?? "";
+  const ai = $("#ai-status");
+  ai.hidden = !setup.ai;
+  ai.classList.toggle("bad", Boolean(setup.ai && !setup.ai.ok));
+  $("span", ai).textContent = !setup.ai
+    ? ""
+    : setup.ai.ok
+      ? `Нейросеть работает (${setup.ai.model}): сама выбирает начало и конец клипа, ставит оценку и пишет название`
+      : `Нейросеть включена, но не работает: ${setup.ai.error}. Пока режу без неё`;
 }
 
 // Channels -------------------------------------------------------------------
@@ -298,6 +306,7 @@ function clipCard(clip) {
       { class: "clip-body" },
       el("div", { class: "clip-title" }),
       el("div", { class: "clip-score", hidden: "" }),
+      el("div", { class: "clip-why" }),
       el("div", { class: "clip-meta" }),
       el("div", { class: "clip-error", hidden: true }),
       el("div", { class: "actions" }),
@@ -334,6 +343,7 @@ function renderClips() {
       badge.textContent = `★ ${clip.score}${clip.candidate ? " · ждёт отбора" : ""}`;
       badge.title = clip.why?.join(", ") ?? "";
     }
+    $(".clip-why", card).textContent = clip.why?.length ? `Почему: ${clip.why.join(", ")}` : "";
     $(".clip-meta", card).textContent = `${clip.channel} · ${timeOf(clip.at)} · ${clip.durationSeconds} с · ${clip.reason}`;
     $(".clip-meta", card).title = clip.why?.join(", ") ?? "";
     const error = $(".clip-error", card);
@@ -537,17 +547,17 @@ const PRESETS = {
   best: {
     "select.enabled": true, "select.roundMinutes": 15, "select.bestPerRound": 1, "select.minScore": 5.5, "select.publishScore": 7.5,
     "detector.chat.multiplier": 4, "detector.chat.minMessages": 20, "detector.audio.thresholdDb": 12, "detector.sustainSeconds": 4,
-    "clip.minSeconds": 15, "clip.maxSeconds": 50, "clip.smartCut": true,
+    "clip.minSeconds": 18, "clip.maxSeconds": 60, "clip.preRollSeconds": 50, "clip.postRollSeconds": 25, "clip.smartCut": true, "clip.title": true,
   },
   balance: {
     "select.enabled": true, "select.roundMinutes": 10, "select.bestPerRound": 2, "select.minScore": 4, "select.publishScore": 7,
     "detector.chat.multiplier": 3, "detector.chat.minMessages": 15, "detector.audio.thresholdDb": 10, "detector.sustainSeconds": 4,
-    "clip.minSeconds": 10, "clip.maxSeconds": 60, "clip.smartCut": true,
+    "clip.minSeconds": 15, "clip.maxSeconds": 60, "clip.preRollSeconds": 45, "clip.postRollSeconds": 20, "clip.smartCut": true, "clip.title": true,
   },
   many: {
     "select.enabled": true, "select.roundMinutes": 10, "select.bestPerRound": 4, "select.minScore": 3, "select.publishScore": 6.5,
     "detector.chat.multiplier": 2.2, "detector.chat.minMessages": 8, "detector.audio.thresholdDb": 7, "detector.sustainSeconds": 2,
-    "clip.minSeconds": 10, "clip.maxSeconds": 60, "clip.smartCut": true,
+    "clip.minSeconds": 15, "clip.maxSeconds": 60, "clip.preRollSeconds": 45, "clip.postRollSeconds": 20, "clip.smartCut": true, "clip.title": true,
   },
 };
 for (const button of form.querySelectorAll(".preset")) {

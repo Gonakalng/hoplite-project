@@ -41,3 +41,17 @@ test("image layout: picture on top from the second input, title on the seam", ()
   assert.match(filter, /vstack=shortest=1\[v\]$/);
   assert.equal(titleY({ kind: "image", camH: 760 }), 760);
 });
+
+test("an old config moves to longer recording around moments, keeping what the user changed", () => {
+  const config = normalizeConfig({
+    clip: { preRollSeconds: 25, postRollSeconds: 30, minSeconds: 10 },
+    channels: [{ url: "https://twitch.tv/dmitry_lixxx", settings: { clip: { minSeconds: 10, maxSeconds: 40 } } }],
+  });
+  assert.equal(config.version, 2);
+  assert.equal(config.clip.preRollSeconds, 45);
+  assert.equal(config.clip.postRollSeconds, 30);
+  assert.equal(config.clip.minSeconds, 15);
+  assert.deepEqual(config.channels[0].settings?.clip, { minSeconds: 15, maxSeconds: 40 });
+  // Once saved as version 2, values are left alone.
+  assert.equal(normalizeConfig({ version: 2, clip: { preRollSeconds: 25 } }).clip.preRollSeconds, 25);
+});
