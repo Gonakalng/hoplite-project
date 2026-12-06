@@ -18,6 +18,7 @@ import { cutClip, previewFrame } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
 import { pickBest } from "./judge.ts";
 import { localStatus } from "./llm.ts";
+import { stopBuiltin } from "./builtin-llm.ts";
 import { meanVolume, Recorder } from "./recorder.ts";
 import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
@@ -592,6 +593,7 @@ export class ClipperApp {
 
   stop() {
     for (const runner of this.channels.values()) runner.stop();
+    stopBuiltin();
   }
 
   state() {

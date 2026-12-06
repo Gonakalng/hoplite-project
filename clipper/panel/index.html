@@ -418,17 +418,24 @@
           </fieldset>
 
           <fieldset>
-            <legend>Нейросеть (LM Studio)</legend>
+            <legend>Нейросеть</legend>
             <label class="row check">
               <input type="checkbox" data-path="ai.enabled" data-default="false" />
-              <span>Нейросеть: вкл <small>локальная модель читает речь стримера и чат, оценивает момент и придумывает название; выключите, когда играете</small></span>
+              <span>Нейросеть: вкл <small>сама монтирует момент: выбирает начало и конец, ставит оценку и пишет название. Включается только когда нашёлся момент и через 5 минут простоя освобождает видеокарту</small></span>
             </label>
             <label class="row">
-              <span>Адрес сервера<small>в LM Studio: вкладка Developer, Start Server</small></span>
+              <span>Движок</span>
+              <select data-path="ai.engine" data-default="builtin">
+                <option value="builtin">Встроенный (рекомендуется): ничего ставить не нужно</option>
+                <option value="lmstudio">LM Studio с включённым сервером</option>
+              </select>
+            </label>
+            <label class="row" data-show-if="ai.engine=lmstudio">
+              <span>Адрес сервера<small>в LM Studio: вкладка Model Server (или Developer), переключатель сервера</small></span>
               <input type="text" data-path="ai.url" autocomplete="off" />
             </label>
             <label class="row">
-              <span>Модель<small>название модели, как в LM Studio</small></span>
+              <span>Модель<small>встроенный движок берёт модель, уже скачанную в LM Studio, а если её нет — скачает Qwen2.5 7B сам (4,7 ГБ)</small></span>
               <input type="text" data-path="ai.model" autocomplete="off" />
             </label>
           </fieldset>

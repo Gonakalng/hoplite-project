@@ -187,6 +187,9 @@ export type Config = {
   // was said and written, scores the moment and names the clip.
   ai: {
     enabled: boolean;
+    // "builtin": the clipper runs llama.cpp itself (works on older processors);
+    // "lmstudio": an LM Studio server at `url`.
+    engine: "builtin" | "lmstudio";
     url: string;
     model: string;
   };
@@ -229,7 +232,7 @@ export const defaults: Config = {
     tiktok: { enabled: false, privacy: "SELF_ONLY", maxPerHour: 4, title: "{title} #стрим #{channel}" },
   },
   select: { enabled: true, roundMinutes: 10, bestPerRound: 2, minScore: 4, publishScore: 7 },
-  ai: { enabled: false, url: "http://127.0.0.1:1234/v1", model: "qwen2.5-7b-instruct" },
+  ai: { enabled: false, engine: "builtin", url: "http://127.0.0.1:1234/v1", model: "qwen2.5-7b-instruct" },
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -401,6 +404,7 @@ export function normalizeConfig(input: unknown): Config {
     },
     ai: {
       enabled: bool(c.ai.enabled, d.ai.enabled),
+      engine: oneOf(c.ai.engine, ["builtin", "lmstudio"], d.ai.engine),
       url: aiUrl(c.ai.url) ?? d.ai.url,
       model: str(c.ai.model, d.ai.model, 200).trim() || d.ai.model,
     },

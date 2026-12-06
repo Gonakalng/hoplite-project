@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { BUILTIN_URL, builtinStatus, ensureBuiltin } from "./builtin-llm.ts";
 import type { Config } from "./config.ts";
 
 type Message = { role: "system" | "user"; content: string };
@@ -37,6 +38,7 @@ export function pickModel(wanted: string, ids: string[]): string | null {
 
 // Whether the local model can be used right now, for the panel.
 export async function localStatus(ai: Config["ai"]): Promise<{ ok: boolean; model: string | null; error: string | null }> {
+  if (ai.engine === "builtin") return builtinStatus(ai.model);
   try {
     let ids: string[];
     try {
@@ -76,16 +78,20 @@ function startLmStudioServer() {
 export function chatCompletion(
   ai: Config["ai"] | undefined,
   messages: Message[],
-  opts: { temperature: number; timeoutMs: number },
+  opts: { temperature: number; timeoutMs: number; log?: (m: string) => void },
 ): Promise<string | null> | null {
   const local = ai?.enabled === true;
+  const builtin = local && ai.engine === "builtin";
   const key = process.env.OPENAI_API_KEY;
   if (!local && !key) return null;
-  const url = local ? `${ai.url}/chat/completions` : "https://api.openai.com/v1/chat/completions";
+  const base = builtin ? BUILTIN_URL : local ? ai.url : "https://api.openai.com/v1";
+  const url = `${base}/chat/completions`;
   const name = local ? "локальная нейросеть" : "OpenAI";
   const task = async () => {
     let model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-    if (local) {
+    if (builtin) {
+      model = await ensureBuiltin(ai.model, opts.log ?? console.log);
+    } else if (local) {
       const picked = pickModel(ai.model, await localModels(ai.url));
       if (!picked) throw new Error("в LM Studio нет ни одной модели");
       model = picked;
@@ -99,7 +105,7 @@ export function chatCompletion(
         body: JSON.stringify({ model, temperature: opts.temperature, messages }),
       });
     } catch (error) {
-      const cause = (error as Error).name === "TimeoutError" ? "не ответила вовремя" : "недоступна (LM Studio запущен?)";
+      const cause = (error as Error).name === "TimeoutError" ? "не ответила вовремя" : builtin ? "не отвечает" : "недоступна (LM Studio запущен?)";
       throw new Error(local ? `${name} ${cause}` : `${name}: ${(error as Error).message}`);
     }
     if (!response.ok) {

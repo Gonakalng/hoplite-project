@@ -105,7 +105,7 @@ test("the local model picks the story's start and end, scores and names it", asy
   const fake = await fakeModel('<think>хм</think>Вот: {"start": 19, "end": 47, "score": 8.5, "title": "Прыгнул через забор и упал в яму", "why": "неожиданное падение"}');
   try {
     // A name typed loosely still finds the model LM Studio has.
-    const edit = await aiEdit({ ...window, ai: { enabled: true, url: fake.url, model: "Qwen2.5 7B" }, log: () => {} });
+    const edit = await aiEdit({ ...window, ai: { enabled: true, engine: "lmstudio", url: fake.url, model: "Qwen2.5 7B" }, log: () => {} });
     assert.ok(edit);
     assert.equal(fake.seen.model, "qwen2.5-7b-instruct");
     assert.equal(fake.seen.auth, undefined);
@@ -123,7 +123,7 @@ test("the local model picks the story's start and end, scores and names it", asy
 test("a clip the model makes too short is stretched to the shortest length", async () => {
   const fake = await fakeModel('{"start": 38, "end": 41, "score": 6, "title": "Упал", "why": "x"}', ["model-a"]);
   try {
-    const edit = await aiEdit({ ...window, ai: { enabled: true, url: fake.url, model: "other" }, log: () => {} });
+    const edit = await aiEdit({ ...window, ai: { enabled: true, engine: "lmstudio", url: fake.url, model: "other" }, log: () => {} });
     assert.ok(edit);
     assert.equal(fake.seen.model, "model-a");
     assert.ok(edit.endMs - edit.startMs >= 15_000);
@@ -133,11 +133,11 @@ test("a clip the model makes too short is stretched to the shortest length", asy
 });
 
 test("a model that is off or down leaves the rules alone, and the panel says why", async () => {
-  assert.equal(await aiEdit({ ...window, ai: { enabled: false, url: "http://127.0.0.1:9/v1", model: "x" }, log: () => {} }), null);
+  assert.equal(await aiEdit({ ...window, ai: { enabled: false, engine: "lmstudio", url: "http://127.0.0.1:9/v1", model: "x" }, log: () => {} }), null);
   const lines: string[] = [];
-  assert.equal(await aiEdit({ ...window, ai: { enabled: true, url: "http://127.0.0.1:9/v1", model: "x" }, log: (m) => lines.push(m) }), null);
+  assert.equal(await aiEdit({ ...window, ai: { enabled: true, engine: "lmstudio", url: "http://127.0.0.1:9/v1", model: "x" }, log: (m) => lines.push(m) }), null);
   assert.match(lines[0], /LM Studio не отвечает/);
-  const status = await localStatus({ enabled: true, url: "http://127.0.0.1:9/v1", model: "x" });
+  const status = await localStatus({ enabled: true, engine: "lmstudio", url: "http://127.0.0.1:9/v1", model: "x" });
   assert.equal(status.ok, false);
   assert.equal(pickModel("x", []), null);
 });

@@ -141,7 +141,7 @@ export async function aiEdit(opts: {
             `Речь стримера:\n${said || "(речь не распознана)"}\n\nЧат:\n${chat || "(чат молчит)"}`,
         },
       ],
-      { temperature: 0.3, timeoutMs: 240_000 },
+      { temperature: 0.3, timeoutMs: 240_000, log: opts.log },
     );
     const json = answer?.match(/\{[\s\S]*\}/)?.[0];
     if (!json) throw new Error("непонятный ответ");
