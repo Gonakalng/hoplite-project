@@ -249,11 +249,30 @@ function merge<T>(base: T, override: unknown): T {
   return result as T;
 }
 
+// Pages of a channel, not its name: youtube.com/@name/live, twitch.tv/name/videos.
+const CHANNEL_PAGES = new Set(["live", "videos", "streams", "featured", "about", "clips", "shorts", "schedule"]);
+
 export function channelName(channel: ChannelConfig): string {
   if (channel.name) return channel.name;
   const url = new URL(channel.url);
-  const last = url.pathname.split("/").filter(Boolean).pop();
-  return (last ?? url.hostname).replace(/[^\w.-]/g, "_");
+  const parts = url.pathname.split("/").filter(Boolean);
+  while (parts.length > 1 && CHANNEL_PAGES.has(parts.at(-1)!.toLowerCase())) parts.pop();
+  // A single stream has its id in the query: youtube.com/watch?v=...
+  const last = url.searchParams.get("v") || parts.pop()?.replace(/^@/, "");
+  return (last || url.hostname).replace(/[^\w.-]/g, "_");
+}
+
+// A name none of `taken` has: twitch.tv/foo and kick.com/foo are both "foo",
+// so the later one gets its site added.
+export function uniqueChannelName(taken: Iterable<string>, channel: ChannelConfig): string {
+  const used = new Set(taken);
+  const name = channelName(channel);
+  if (!used.has(name)) return name;
+  const host = new URL(channel.url).hostname;
+  const site = (host.split(".").at(-2) ?? host).replace(/[^\w-]/g, "_");
+  let unique = `${name}_${site}`;
+  for (let n = 2; used.has(unique); n++) unique = `${name}_${site}${n}`;
+  return unique;
 }
 
 export function twitchLogin(channel: ChannelConfig): string | null {
