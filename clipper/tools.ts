@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   rmSync,
 } from "node:fs";
 import path from "node:path";
@@ -25,13 +26,17 @@ const works = (cmd: string) =>
   spawnSync(cmd, ["-version"], { stdio: "ignore" }).status === 0 ||
   spawnSync(cmd, ["--version"], { stdio: "ignore" }).status === 0;
 
+// Written under another name first: a download cut short must not leave a
+// broken file where the finished one is expected.
 async function download(url: string, file: string) {
   const res = await fetch(url);
   if (!res.ok || !res.body) throw new Error(`Не скачалось ${url}: ${res.status}`);
+  const part = `${file}.part`;
   await pipeline(
     Readable.fromWeb(res.body as import("node:stream/web").ReadableStream),
-    createWriteStream(file),
+    createWriteStream(part),
   );
+  renameSync(part, file);
 }
 
 function ytDlpAsset() {
@@ -56,8 +61,14 @@ async function ensureYtDlp() {
   const local = path.join(toolsDir, `yt-dlp${exe}`);
   if (existsSync(local)) {
     // Twitch and YouTube change often; an old yt-dlp stops finding streams.
-    spawnSync(local, ["-U"], { stdio: "ignore" });
-    return local;
+    // The update gets a minute, so a hung one can't hold up the start.
+    const quiet = { allowFailure: true, timeoutMs: 60_000 };
+    const update = await run(local, ["-U"], quiet).catch(() => null);
+    if (update?.code === 0) return local;
+    const version = await run(local, ["--version"], quiet).catch(() => null);
+    if (version?.code === 0) return local;
+    // A file that can't run is what an interrupted download leaves behind.
+    rmSync(local, { force: true });
   }
   if (works("yt-dlp")) return "yt-dlp";
   console.log("Скачиваю yt-dlp...");
@@ -94,8 +105,9 @@ async function ensureFfmpeg() {
   });
   const dir = readdirSync(tmp).find((f) => f.startsWith("ffmpeg-") && f !== archive);
   if (!dir) throw new Error("В архиве ffmpeg нет папки с программой");
-  copyFileSync(path.join(tmp, dir, "bin", `ffmpeg${exe}`), local);
-  chmodSync(local, 0o755);
+  copyFileSync(path.join(tmp, dir, "bin", `ffmpeg${exe}`), `${local}.part`);
+  chmodSync(`${local}.part`, 0o755);
+  renameSync(`${local}.part`, local);
   rmSync(tmp, { recursive: true, force: true });
   return local;
 }
@@ -106,11 +118,12 @@ export async function ensureTools(): Promise<Tools> {
 }
 
 // Runs a command and resolves with its stdout and stderr. Rejects on failure
-// unless allowFailure is set.
+// unless allowFailure is set. With timeoutMs, a command still running after
+// that long is killed and counts as failed.
 export function run(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; allowFailure?: boolean } = {},
+  opts: { cwd?: string; allowFailure?: boolean; timeoutMs?: number } = {},
 ) {
   return new Promise<{ code: number; stdout: Buffer; stderr: string }>(
     (resolve, reject) => {
@@ -119,16 +132,30 @@ export function run(
       // The head has ffmpeg's input description, the tail has the errors.
       let head = "";
       let stderr = "";
+      let timedOut = false;
+      const timer = opts.timeoutMs
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGKILL");
+          }, opts.timeoutMs)
+        : null;
       child.stdout.on("data", (d: Buffer) => chunks.push(d));
       child.stderr.on("data", (d) => {
         if (head.length < 8000) head += d;
         stderr = (stderr + d).slice(-8000);
       });
-      child.on("error", reject);
-      child.on("exit", (code) => {
+      child.on("error", (error) => {
+        if (timer) clearTimeout(timer);
+        reject(error);
+      });
+      // "close" rather than "exit": by then all of stdout and stderr has arrived.
+      child.on("close", (code) => {
+        if (timer) clearTimeout(timer);
         const stdout = Buffer.concat(chunks);
         if (code === 0 || opts.allowFailure) {
           resolve({ code: code ?? -1, stdout, stderr: head.length < 8000 ? stderr : `${head}\n...\n${stderr}` });
+        } else if (timedOut) {
+          reject(new Error(`${path.basename(cmd)} не ответил за ${Math.round(opts.timeoutMs! / 1000)} с и был остановлен`));
         }
         else reject(new Error(`${path.basename(cmd)} завершился с кодом ${code}: ${stderr.trim().split("\n").slice(-3).join(" | ")}`));
       });
