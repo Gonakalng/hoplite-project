@@ -623,6 +623,8 @@ export class ClipperApp {
     const name = uniqueChannelName(this.config.channels.map(channelName), channel);
     if (name !== derived) channel.name = name;
     this.config.channels.push(channel);
+    // A Twitch channel may need a longer recording than there was so far.
+    this.config.bufferMinutes = normalizeConfig(this.config).bufferMinutes;
     saveConfig(this.config);
     this.log(null, `Добавлен канал ${name}`);
     this.startChannel(channel);

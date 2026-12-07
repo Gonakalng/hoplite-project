@@ -215,6 +215,21 @@ test("the recording buffer covers the longest clip any channel can make, plus a 
   assert.equal(buffer({ bufferMinutes: 60, clip: { maxSeconds: 180 } }), 60);
 });
 
+test("with viewer clips on for a Twitch channel the recording reaches back past Twitch's ten-minute list refresh", () => {
+  const buffer = (input: object) => normalizeConfig(input).bufferMinutes;
+  assert.equal(buffer({ channels: [{ url: "https://twitch.tv/a" }] }), 13);
+  assert.equal(buffer({ bufferMinutes: 20, channels: [{ url: "https://twitch.tv/a" }] }), 20);
+  assert.equal(buffer({ channels: [{ url: "https://kick.com/a" }] }), 10);
+  assert.equal(buffer({ channels: [{ url: "https://twitch.tv/a" }], detector: { viewerClips: { enabled: false } } }), 10);
+  assert.equal(
+    buffer({
+      channels: [{ url: "https://twitch.tv/a" }, { url: "https://twitch.tv/b", settings: { detector: { viewerClips: { enabled: true } } } }],
+      detector: { viewerClips: { enabled: false } },
+    }),
+    13,
+  );
+});
+
 test("viewer clips are looked up unless turned off, for everyone or for one streamer", () => {
   assert.equal(normalizeConfig({}).detector.viewerClips.enabled, true);
   assert.equal(normalizeConfig({ detector: { viewerClips: null } }).detector.viewerClips.enabled, true);
