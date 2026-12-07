@@ -37,6 +37,7 @@
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",
     "clipper": "node --env-file-if-exists=.env clipper/index.ts",
+    "clipper:bench": "node --env-file-if-exists=.env clipper/bench-cli.ts",
     "test": "node --test clipper/*.test.ts",
     "lint": "eslint src scripts clipper && tsc"
   }

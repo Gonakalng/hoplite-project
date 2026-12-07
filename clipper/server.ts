@@ -216,6 +216,15 @@ export function createPanelServer(app: ClipperApp): Server {
         send(res, 200, { ok: true });
         return;
 
+      case "POST /api/bench":
+        try {
+          app.startBench();
+        } catch (error) {
+          throw new HttpError(409, (error as Error).message);
+        }
+        send(res, 200, { ok: true });
+        return;
+
       case "POST /api/channels": {
         const body = await readJson(req);
         try {
