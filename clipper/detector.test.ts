@@ -168,3 +168,34 @@ test("trimChat drops old messages without ticking", () => {
   const recent = (d as unknown as { chatRecent: unknown[] }).chatRecent;
   assert.equal(recent.length, 0);
 });
+
+test("a moment viewers clipped is new only away from the moments already taken", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  const [at] = feed(d, 120, 140, 8);
+  // The same surge, reported by viewers a minute later: before or after it.
+  assert.equal(d.external((at - 40) * 1000, "зритель"), null);
+  assert.equal(d.external((at + 60) * 1000, "зритель"), null);
+  // Further than the 90 s cooldown from it, nobody has taken it yet.
+  const trigger = d.external((at - 100) * 1000, "зритель");
+  assert.deepEqual(trigger, { at: (at - 100) * 1000, reason: "зритель", past: true });
+  // Now it is taken too.
+  assert.equal(d.external((at - 110) * 1000, "зритель"), null);
+  assert.equal(d.external(d.manual(500_000).at + 30_000, "зритель"), null);
+});
+
+test("a late report of an old moment doesn't shorten the cooldown of the latest one", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  const [at] = feed(d, 120, 140, 8);
+  assert.ok(d.external((at - 100) * 1000, "зритель"));
+  feed(d, 140, 180, 1);
+  assert.deepEqual(feed(d, 180, 190, 8), [], "still within 90 s of the chat moment");
+});
+
+test("a chat surge right after a moment viewers clipped is the same moment", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  assert.ok(d.external(118_000, "зритель"));
+  assert.deepEqual(feed(d, 120, 140, 8), []);
+});

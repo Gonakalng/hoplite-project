@@ -215,6 +215,16 @@ test("the recording buffer covers the longest clip any channel can make, plus a 
   assert.equal(buffer({ bufferMinutes: 60, clip: { maxSeconds: 180 } }), 60);
 });
 
+test("viewer clips are looked up unless turned off, for everyone or for one streamer", () => {
+  assert.equal(normalizeConfig({}).detector.viewerClips.enabled, true);
+  assert.equal(normalizeConfig({ detector: { viewerClips: null } }).detector.viewerClips.enabled, true);
+  const config = normalizeConfig({
+    channels: [{ url: "https://twitch.tv/a", settings: { detector: { viewerClips: { enabled: false } } } }, { url: "https://twitch.tv/b" }],
+  });
+  assert.equal(channelConfig(config, config.channels[0]).detector.viewerClips.enabled, false);
+  assert.equal(channelConfig(config, config.channels[1]).detector.viewerClips.enabled, true);
+});
+
 test("the example config, once normalised, matches the code defaults", () => {
   const example = JSON.parse(readFileSync(path.join(root, "clipper.config.example.json"), "utf8"));
   const strip = (config: ReturnType<typeof normalizeConfig>) =>
