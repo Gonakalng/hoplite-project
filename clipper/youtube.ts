@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { type Privacy, root } from "./config.ts";
@@ -8,16 +8,25 @@ const envFile = path.join(root, ".env");
 // Keys live in .env, next to the ElevenLabs key, never in the config file.
 export function setEnv(key: string, value: string | null) {
   const text = existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
-  const re = new RegExp(`^${key}=.*(\\r?\\n)?`, "m");
   if (value === null) {
-    writeFileSync(envFile, text.replace(re, ""));
+    writeFileSync(envFile, envWith(text, key, null));
     delete process.env[key];
     return;
   }
-  const line = `${key}=${value}`;
-  if (re.test(text)) writeFileSync(envFile, text.replace(new RegExp(`^${key}=.*$`, "m"), line));
-  else appendFileSync(envFile, `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`);
+  // A line break in a pasted secret would start a second line in the file.
+  value = value.replace(/[\r\n]/g, "");
+  writeFileSync(envFile, envWith(text, key, value));
   process.env[key] = value;
+}
+
+// The text of .env with `key` set to `value` (or removed), the rest untouched.
+// Function replacers: "$&" or "$$" in a value is not a replacement pattern.
+export function envWith(text: string, key: string, value: string | null) {
+  const re = new RegExp(`^${key}=.*(\\r?\\n)?`, "m");
+  if (value === null) return text.replace(re, () => "");
+  const line = `${key}=${value}`;
+  if (re.test(text)) return text.replace(new RegExp(`^${key}=.*$`, "m"), () => line);
+  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
 }
 
 // Google's consent page for a Desktop-app OAuth client; Google sends the

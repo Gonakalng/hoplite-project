@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { defaults } from "./config.ts";
+import { cutClip } from "./cutter.ts";
+import { motionMap } from "./face.ts";
+import { probe } from "./finish.ts";
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
+const opts = { skip: !hasFfmpeg, timeout: 180_000 };
+
+const root = mkdtempSync(path.join(tmpdir(), "cutter-"));
+const buffer = path.join(root, "buffer");
+const images = path.join(root, "images");
+const W0 = 1_000_000_000;
+let segments: { file: string; session: number; wallStart: number; wallEnd: number }[] = [];
+
+const ff = (args: string[], cwd = buffer) => {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { cwd, timeout: 60_000, killSignal: "SIGKILL" });
+  assert.equal(r.status, 0, r.stderr.toString());
+};
+
+before(() => {
+  if (!hasFfmpeg) return;
+  mkdirSync(buffer, { recursive: true });
+  mkdirSync(images, { recursive: true });
+  // 16 s with a keyframe every 2 s, cut into 2 s segments like the recorder does.
+  ff([
+    "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-f", "lavfi", "-i", "sine=frequency=1000",
+    "-t", "16", "-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-preset", "ultrafast",
+    "-c:a", "aac", "-f", "mpegts", "src.ts",
+  ]);
+  ff(["-i", "src.ts", "-c", "copy", "-f", "segment", "-segment_time", "2", "s_%03d.ts"]);
+  segments = readdirSync(buffer)
+    .filter((f) => /^s_\d+\.ts$/.test(f))
+    .sort()
+    .map((f, i) => ({ file: path.join(buffer, f), session: 1, wallStart: W0 + i * 2000, wallEnd: W0 + (i + 1) * 2000 }));
+  ff(["-f", "lavfi", "-i", "testsrc=size=200x100:rate=1", "-frames:v", "1", path.join(images, "good.png")], root);
+  const png = readFileSync(path.join(images, "good.png"));
+  // A signature followed by junk is what `-loop 1` never finishes on.
+  writeFileSync(path.join(images, "junk.png"), Buffer.concat([png.subarray(0, 8), Buffer.from("not a picture ".repeat(100))]));
+  ff(["-f", "lavfi", "-i", "testsrc2=size=200x100:rate=10", "-t", "2", "-c:v", "libx264", path.join(images, "whole.mp4")], root);
+  writeFileSync(path.join(images, "cut.mp4"), readFileSync(path.join(images, "whole.mp4")).subarray(0, 600));
+});
+
+after(() => rmSync(root, { recursive: true, force: true }));
+
+function cut(name: string, patch: (c: typeof defaults) => void, from = W0 + 700) {
+  const config = structuredClone(defaults);
+  config.workDir = root;
+  config.clip.layout = "blur";
+  config.clip.title = false;
+  config.clip.smartCut = false;
+  config.subtitles.enabled = false;
+  config.select.enabled = false;
+  patch(config);
+  const logs: string[] = [];
+  const out = path.join(root, "clips", `${name}.mp4`);
+  mkdirSync(path.dirname(out), { recursive: true });
+  const result = cutClip({
+    ffmpeg: "ffmpeg", segments: segments.slice(0, 6), history: segments, from, to: from + 6000, at: from + 3000,
+    out, config, log: (m) => logs.push(m),
+  });
+  return { result, logs, out };
+}
+
+test("the clip's video and audio start together and last as long", opts, async () => {
+  for (const offset of [0, 700, 1300]) {
+    const { result, out } = cut(`sync${offset}`, () => {}, W0 + offset);
+    await result;
+    const streams = spawnSync(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "csv=p=0", out],
+      { timeout: 30_000, killSignal: "SIGKILL" },
+    ).stdout.toString();
+    const [video, audio] = ["video", "audio"].map((kind) => Number(new RegExp(`${kind},([\\d.]+)`).exec(streams)![1]));
+    assert.ok(Math.abs(video - 6) < 0.05, `video ${video} s at offset ${offset}`);
+    assert.ok(Math.abs(video - audio) < 0.05, `video ${video} s, audio ${audio} s at offset ${offset}`);
+  }
+});
+
+test("a damaged picture instead of the webcam falls back to the blurred layout", opts, async () => {
+  const { result, logs } = cut("junk-image", (c) => {
+    c.clip.layout = "image";
+    c.clip.image = "junk.png";
+  });
+  const done = await result;
+  assert.ok(!done.rejected);
+  assert.equal(done.layout.kind, "blur");
+  assert.ok(logs.some((l) => l.includes("повреждена")), logs.join("\n"));
+});
+
+test("a damaged banner is skipped and the clip is still made", opts, async () => {
+  const { result, logs, out } = cut("junk-banner", (c) => {
+    c.clip.banner = "cut.mp4";
+  });
+  const done = await result;
+  assert.ok(!done.rejected);
+  assert.ok(logs.some((l) => l.includes("баннер повреждён")), logs.join("\n"));
+  assert.ok(Math.abs(done.duration - 6) < 0.2, `duration ${done.duration}`);
+  assert.ok(existsSync(out));
+});
+
+test("when finishing fails the encoded clip is kept", opts, async () => {
+  const clips = path.join(root, "clips");
+  mkdirSync(clips, { recursive: true });
+  // The finishing step can't write its main part where a folder sits.
+  mkdirSync(path.join(clips, ".kept.main.mp4"));
+  const { result, logs, out } = cut("kept", (c) => {
+    c.clip.banner = "good.png";
+  });
+  const done = await result;
+  assert.ok(!done.rejected);
+  assert.ok(logs.some((l) => l.includes("оставляю клип как есть")), logs.join("\n"));
+  const real = (await probe("ffmpeg", out)).seconds;
+  assert.ok(Math.abs(real - 6) < 0.2, `kept clip lasts ${real} s`);
+  assert.ok(Math.abs(done.duration - real) < 0.01, `reported ${done.duration} s, real ${real} s`);
+  assert.deepEqual(readdirSync(buffer).filter((f) => !/^s_\d+\.ts$|^src\.ts$/.test(f)), []);
+  assert.deepEqual(readdirSync(clips).filter((f) => f.startsWith(".kept.") && f !== ".kept.main.mp4"), []);
+});
+
+test("motion sampling skips segments that were pruned", opts, async () => {
+  const missing = Array.from({ length: 20 }, (_, i) => path.join(buffer, `gone_${i}.ts`));
+  const kept = segments.slice(0, 4).map((s) => s.file);
+  const motion = await motionMap("ffmpeg", [...missing, ...kept], 320);
+  assert.ok(motion && motion.frames.length === 4, `frames: ${motion?.frames.length}`);
+  assert.equal(await motionMap("ffmpeg", [...missing, ...kept.slice(0, 3)], 320), null);
+});
