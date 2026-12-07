@@ -30,10 +30,10 @@ test("a viewer's long title is cut short", () => {
 test("each viewer clip is reported once, as a moment a little before the button was pressed", () => {
   const viewers = new ViewerClips();
   const list = [clip("a", NOW - 2 * MIN, "первый")];
-  assert.deepEqual(viewers.add(list, NOW), [{ at: NOW - 2 * MIN - 12_000, title: "первый" }]);
+  assert.deepEqual(viewers.add(list, NOW), [{ at: NOW - 2 * MIN - 8000, title: "первый" }]);
   // The whole list comes again every time; only the new clip is news.
   list.push(clip("b", NOW - MIN, "второй"));
-  assert.deepEqual(viewers.add(list, NOW), [{ at: NOW - MIN - 12_000, title: "второй" }]);
+  assert.deepEqual(viewers.add(list, NOW), [{ at: NOW - MIN - 8000, title: "второй" }]);
   assert.deepEqual(viewers.add(list, NOW), []);
 });
 

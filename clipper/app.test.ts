@@ -92,7 +92,7 @@ test("a moment viewers clipped: a vote for the clip in selection, a second look 
   runner.recorder.session = 1;
   runner.recorder.live = true;
   // What the viewers' clip of a moment at `at` looks like in Twitch's list.
-  const pressed = (id: string, at: number, title: string) => ({ id, title, at: at + 12_000 });
+  const pressed = (id: string, at: number, title: string) => ({ id, title, at: at + 8000 });
   const report = (...clips: ReturnType<typeof pressed>[]) => runner.viewerMoments(runner.viewers.add(clips, now));
 
   const made = now - 5 * MIN;
