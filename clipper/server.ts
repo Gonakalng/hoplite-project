@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createReadStream, existsSync, mkdirSync, readFileSync, type ReadStream, statSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import type { ClipperApp } from "./app.ts";
 import { CHANNEL_SETTINGS, imagesDir, LANGUAGES, WHISPER_MODELS } from "./config.ts";
 import { finishTiktokLogin, tiktokAuthStart } from "./tiktok.ts";
@@ -33,13 +34,16 @@ async function readJson(req: IncomingMessage, limit = 1_000_000) {
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new HttpError(415, "Нужен JSON");
   }
-  let raw = "";
+  // Decoded once at the end: a multi-byte character can be split between chunks.
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > limit) throw new HttpError(413, "Слишком большой запрос");
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, "Слишком большой запрос");
+    chunks.push(chunk);
   }
   try {
-    return JSON.parse(raw || "{}") as Record<string, unknown>;
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>;
   } catch {
     throw new HttpError(400, "Неверный JSON");
   }
@@ -47,7 +51,14 @@ async function readJson(req: IncomingMessage, limit = 1_000_000) {
 
 // Videos are served with Range support so the browser can seek in them.
 function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type: string) {
-  const { size } = statSync(file);
+  let size: number;
+  try {
+    const stat = statSync(file);
+    if (!stat.isFile()) throw new Error("not a file");
+    size = stat.size;
+  } catch {
+    throw new HttpError(404, "Файл не найден");
+  }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
   if (range && (range[1] || range[2])) {
     const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
@@ -63,12 +74,16 @@ function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type:
       "Content-Range": `bytes ${start}-${end}/${size}`,
       "Accept-Ranges": "bytes",
     });
-    createReadStream(file, { start, end }).pipe(res);
+    pump(createReadStream(file, { start, end }), res);
     return;
   }
   res.writeHead(200, { "Content-Type": type, "Content-Length": size, "Accept-Ranges": "bytes" });
-  createReadStream(file).pipe(res);
+  pump(createReadStream(file), res);
 }
+
+// Unlike pipe(), closes the file when the browser drops the request and turns
+// a read error into a cut-off response instead of an uncaught exception.
+const pump = (file: ReadStream, res: ServerResponse) => pipeline(file, res, () => {});
 
 // Pictures for the "image instead of webcam" layout, recognised by their
 // first bytes rather than by what the browser says they are.
@@ -112,7 +127,18 @@ export function startPanel(app: ClipperApp) {
       throw new HttpError(403, "Запрос с чужого сайта");
     }
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    let parts: string[];
+    try {
+      parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    } catch {
+      throw new HttpError(400, "Неверный адрес");
+    }
+    // Pages from other sites can't make the clipper work (previews start
+    // ffmpeg) or read clips. The panel and the OAuth redirect stay open.
+    const site = req.headers["sec-fetch-site"];
+    if (site && site !== "same-origin" && site !== "none" && (parts[0] === "api" || parts[0] === "clips")) {
+      throw new HttpError(403, "Запрос с чужого сайта");
+    }
     // /api/channels/<name>/..., /api/clips/<id>/... and /api/images/<file>
     // match their routes with ":" in place of the name.
     const named = parts[0] === "api" && ["channels", "clips", "images"].includes(parts[1]);

@@ -164,22 +164,23 @@ export function chooseLayout(
 const crop = (r: Rect) =>
   `crop=w=iw*${r.w.toFixed(4)}:h=ih*${r.h.toFixed(4)}:x=iw*${r.x.toFixed(4)}:y=ih*${r.y.toFixed(4)}`;
 
-// ffmpeg filter graph from [0:v] to [v], with optional subtitles burned in.
-export function layoutFilter(layout: Layout, subtitles: string | null) {
+// ffmpeg filter graph from the `video` label (the stream by default) to [v],
+// with optional subtitles burned in.
+export function layoutFilter(layout: Layout, subtitles: string | null, video = "[0:v]") {
   const subs = subtitles ? `,${subtitles}` : "";
   switch (layout.kind) {
     case "split":
       return (
-        "[0:v]split=2[c][g];" +
+        `${video}split=2[c][g];` +
         `[c]${crop(layout.cam)},scale=${OUT_W}:${layout.camH}:flags=lanczos,setsar=1[top];` +
         `[g]${crop(layout.game)},scale=${OUT_W}:${OUT_H - layout.camH}:flags=lanczos,setsar=1[bottom];` +
         `[top][bottom]vstack${subs}[v]`
       );
     case "face":
-      return `[0:v]${crop(layout.crop)},scale=${OUT_W}:${OUT_H}:flags=lanczos,setsar=1${subs}[v]`;
+      return `${video}${crop(layout.crop)},scale=${OUT_W}:${OUT_H}:flags=lanczos,setsar=1${subs}[v]`;
     case "fidget":
       return (
-        `[0:v]${crop(layout.cam)},scale=${OUT_W}:${layout.camH}:flags=lanczos,format=yuv420p,setsar=1[top];` +
+        `${video}${crop(layout.cam)},scale=${OUT_W}:${layout.camH}:flags=lanczos,format=yuv420p,setsar=1[top];` +
         `[1:v]scale=${OUT_W}:${OUT_H - layout.camH},format=yuv420p,setsar=1[bottom];` +
         `[top][bottom]vstack=shortest=1${subs}[v]`
       );
@@ -187,7 +188,7 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
       // The game a bit cropped at the sides so it fills more of the phone,
       // over a dark blurred copy, slightly above centre to leave room for captions.
       return (
-        "[0:v]split=2[a][b];" +
+        `${video}split=2[a][b];` +
         `[a]scale=${OUT_W / 4}:${OUT_H / 4}:force_original_aspect_ratio=increase,crop=${OUT_W / 4}:${OUT_H / 4},boxblur=12:3,eq=brightness=-0.18:saturation=1.2,scale=${OUT_W}:${OUT_H}[bg];` +
         `[b]scale=-2:${BLUR_GAME_H}:flags=lanczos,crop='min(iw,${OUT_W})':${BLUR_GAME_H}[fg];` +
         `[bg][fg]overlay=(W-w)/2:${BLUR_GAME_Y},setsar=1${subs}[v]`
@@ -202,7 +203,7 @@ export function layoutFilter(layout: Layout, subtitles: string | null) {
         `[ia]scale=${OUT_W}:${h}:force_original_aspect_ratio=increase,crop=${OUT_W}:${h},boxblur=20:2[ibg];` +
         `[ib]scale=${OUT_W}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2[ifg];` +
         `[ibg][ifg]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setsar=1[top];` +
-        `[0:v]crop='min(iw,ih*${OUT_W}/${gameH})':ih,scale=${OUT_W}:${gameH}:flags=lanczos,format=yuv420p,setsar=1[bottom];` +
+        `${video}crop='min(iw,ih*${OUT_W}/${gameH})':ih,scale=${OUT_W}:${gameH}:flags=lanczos,format=yuv420p,setsar=1[bottom];` +
         `[top][bottom]vstack=shortest=1${subs}[v]`
       );
     }

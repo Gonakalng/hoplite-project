@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
@@ -62,6 +62,24 @@ async function installForWindows() {
   }
 }
 
+export const modelFiles = (names: string[]) => names.filter((name) => /^ggml-.+\.bin$/i.test(name));
+
+// The installer clones into a folder that must not exist, but the models in it
+// are up to 3 GB: they wait next door while the folder is rebuilt.
+export async function reinstallKeepingModels(dir: string, install: () => Promise<void>) {
+  const keep = `${dir}-models`;
+  mkdirSync(keep, { recursive: true });
+  if (existsSync(dir)) for (const name of modelFiles(readdirSync(dir))) renameSync(path.join(dir, name), path.join(keep, name));
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    await install();
+  } finally {
+    mkdirSync(dir, { recursive: true });
+    for (const name of readdirSync(keep)) renameSync(path.join(keep, name), path.join(dir, name));
+    rmSync(keep, { recursive: true, force: true });
+  }
+}
+
 export async function ensureWhisper(model: WhisperModel) {
   if (!existsSync(whisperExe)) {
     console.log("Устанавливаю whisper.cpp для субтитров (один раз, несколько минут)...");
@@ -72,9 +90,10 @@ export async function ensureWhisper(model: WhisperModel) {
     } else {
       // An install cut short leaves the folder without the program, and the
       // installer skips a folder that exists.
-      rmSync(whisperPath, { recursive: true, force: true });
       mkdirSync(path.dirname(whisperPath), { recursive: true });
-      await installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false });
+      await reinstallKeepingModels(whisperPath, () =>
+        installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false }).then(() => undefined),
+      );
     }
   }
   const { alreadyExisted } = await downloadWhisperModel({ model, folder: whisperPath, printOutput: false, onProgress: undefined });

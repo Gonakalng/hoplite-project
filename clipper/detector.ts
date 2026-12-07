@@ -43,6 +43,22 @@ export class HighlightDetector {
   // Last measured values, for the panel.
   stats = { chat: 0, chatUsual: 0, loudness: NaN, loudnessUsual: NaN };
 
+  // A new recording session starts, `gapMs` after the last segment of the
+  // previous one (Infinity for the first). The moment in progress never
+  // continues across it; after a long gap the old stream's "normal" is
+  // forgotten too. Logs and the cooldown stay.
+  startSession(gapMs: number) {
+    this.chatHotSince = null;
+    this.loudSince = null;
+    this.lastHotAt = -Infinity;
+    if (gapMs <= HighlightDetector.NEW_STREAM_GAP_MS) return;
+    this.loudness = [];
+    this.chatHistory = [];
+    this.chatStartedAt = null;
+    this.stats = { chat: 0, chatUsual: 0, loudness: NaN, loudnessUsual: NaN };
+  }
+  private static readonly NEW_STREAM_GAP_MS = 2 * 60_000;
+
   // What chat said and how loud the stream was, for editing and naming
   // clips. Kept a little longer than the recording buffer can reach.
   readonly chatLog: { at: number; text: string }[] = [];
@@ -68,13 +84,20 @@ export class HighlightDetector {
     this.chatRecent.push({ second, user: user ?? `#${this.anonymous++}`, weight, text: norm });
   }
 
+  // Drops messages that left the window. Call once a second even while
+  // nothing is being watched, or they pile up.
+  trimChat(now: number) {
+    const nowSecond = Math.floor(now / 1000);
+    this.chatRecent = this.chatRecent.filter((m) => m.second > nowSecond - this.opts.chat.windowSeconds);
+  }
+
   // Call once a second.
   tickChat(now: number): Trigger | null {
     const { chat } = this.opts;
     if (!chat.enabled) return null;
     this.chatStartedAt ??= now;
     const nowSecond = Math.floor(now / 1000);
-    this.chatRecent = this.chatRecent.filter((m) => m.second > nowSecond - chat.windowSeconds);
+    this.trimChat(now);
     // One viewer spamming is not the whole chat reacting: each viewer counts
     // for at most two messages per window.
     const perUser = new Map<string, number>();
