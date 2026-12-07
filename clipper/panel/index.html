@@ -391,6 +391,10 @@
               <span>Насколько громче обычного, дБ <output data-for="detector.audio.thresholdDb"></output><small>меньше — чаще клипы</small></span>
               <input type="range" min="3" max="30" step="1" data-path="detector.audio.thresholdDb" data-type="number" />
             </label>
+            <label class="row check">
+              <input type="checkbox" data-path="detector.viewerClips.enabled" />
+              <span>По клипам зрителей <small>только Twitch: момент, который зритель сам вырезал, тоже режется и получает оценку выше. Ключ не нужен</small></span>
+            </label>
           </fieldset>
 
           <fieldset>
