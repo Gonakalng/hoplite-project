@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BUILTIN_URL, builtinStatus, ensureBuiltin } from "./builtin-llm.ts";
+import { BUILTIN_URL, builtinStatus, useBuiltin } from "./builtin-llm.ts";
 import type { Config } from "./config.ts";
 
 type Message = { role: "system" | "user"; content: string };
@@ -87,15 +87,7 @@ export function chatCompletion(
   const base = builtin ? BUILTIN_URL : local ? ai.url : "https://api.openai.com/v1";
   const url = `${base}/chat/completions`;
   const name = local ? "локальная нейросеть" : "OpenAI";
-  const task = async () => {
-    let model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-    if (builtin) {
-      model = await ensureBuiltin(ai.model, opts.log ?? console.log);
-    } else if (local) {
-      const picked = pickModel(ai.model, await localModels(ai.url));
-      if (!picked) throw new Error("в LM Studio нет ни одной модели");
-      model = picked;
-    }
+  const ask = async (model: string) => {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -115,6 +107,17 @@ export function chatCompletion(
     const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
     // Reasoning models put their thinking in <think> before the answer.
     return data.choices?.[0]?.message?.content?.replace(/<think>[\s\S]*?<\/think>/g, "").trim() || null;
+  };
+  const task = async () => {
+    // The built-in server counts its idle minutes from the end of the request.
+    if (builtin) return useBuiltin(ai.model, opts.log ?? console.log, ask);
+    let model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+    if (local) {
+      const picked = pickModel(ai.model, await localModels(ai.url));
+      if (!picked) throw new Error("в LM Studio нет ни одной модели");
+      model = picked;
+    }
+    return ask(model);
   };
   const result = queue.then(task);
   queue = result.catch(() => undefined);

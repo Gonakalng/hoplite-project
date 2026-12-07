@@ -239,6 +239,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 function merge<T>(base: T, override: unknown): T {
+  if (isObject(base) && !isObject(override)) return base;
   if (!isObject(base) || !isObject(override)) {
     return (override === undefined ? base : override) as T;
   }
@@ -249,11 +250,30 @@ function merge<T>(base: T, override: unknown): T {
   return result as T;
 }
 
+// Pages of a channel, not its name: youtube.com/@name/live, twitch.tv/name/videos.
+const CHANNEL_PAGES = new Set(["live", "videos", "streams", "featured", "about", "clips", "shorts", "schedule"]);
+
 export function channelName(channel: ChannelConfig): string {
   if (channel.name) return channel.name;
   const url = new URL(channel.url);
-  const last = url.pathname.split("/").filter(Boolean).pop();
-  return (last ?? url.hostname).replace(/[^\w.-]/g, "_");
+  const parts = url.pathname.split("/").filter(Boolean);
+  while (parts.length > 1 && CHANNEL_PAGES.has(parts.at(-1)!.toLowerCase())) parts.pop();
+  // A single stream has its id in the query: youtube.com/watch?v=...
+  const last = url.searchParams.get("v") || parts.pop()?.replace(/^@/, "");
+  return (last || url.hostname).replace(/[^\w.-]/g, "_");
+}
+
+// A name none of `taken` has: twitch.tv/foo and kick.com/foo are both "foo",
+// so the later one gets its site added.
+export function uniqueChannelName(taken: Iterable<string>, channel: ChannelConfig): string {
+  const used = new Set(taken);
+  const name = channelName(channel);
+  if (!used.has(name)) return name;
+  const host = new URL(channel.url).hostname;
+  const site = (host.split(".").at(-2) ?? host).replace(/[^\w-]/g, "_");
+  let unique = `${name}_${site}`;
+  for (let n = 2; used.has(unique); n++) unique = `${name}_${site}${n}`;
+  return unique;
 }
 
 export function twitchLogin(channel: ChannelConfig): string | null {
@@ -268,7 +288,8 @@ export function loadConfig(file = configFile): Config {
   if (!existsSync(file)) {
     copyFileSync(path.join(root, "clipper.config.example.json"), file);
   }
-  return normalizeConfig(JSON.parse(readFileSync(file, "utf8")));
+  // Notepad saves UTF-8 with a byte-order mark, which JSON.parse rejects.
+  return normalizeConfig(JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")));
 }
 
 export function saveConfig(config: Config, file = configFile) {
@@ -307,16 +328,27 @@ export function validChannelUrl(url: string) {
 export function normalizeConfig(input: unknown): Config {
   const c = merge(defaults, migrate(input));
   const d = defaults;
-  return {
+  const urls = new Set<string>();
+  const names = new Set<string>();
+  const config: Config = {
     version: d.version,
     channels: (Array.isArray(c.channels) ? c.channels : [])
       .filter((ch): ch is ChannelConfig => isObject(ch) && typeof ch.url === "string" && validChannelUrl(ch.url))
+      .filter((ch) => {
+        const fresh = !urls.has(ch.url);
+        urls.add(ch.url);
+        return fresh;
+      })
       .map((ch) => {
         const out: ChannelConfig = { url: ch.url };
-        if (ch.name) out.name = str(ch.name, "", 60);
+        const name = safeName(ch.name);
+        if (name) out.name = name;
         if (ch.paused === true) out.paused = true;
         const settings = normalizeChannelSettings(ch.settings);
         if (Object.keys(settings).length) out.settings = settings;
+        // The name is a folder and file name, so two streamers can't share one.
+        if (names.has(channelName(out))) out.name = uniqueChannelName(names, out);
+        names.add(channelName(out));
         return out;
       }),
     workDir: str(c.workDir, d.workDir),
@@ -409,10 +441,24 @@ export function normalizeConfig(input: unknown): Config {
       model: str(c.ai.model, d.ai.model, 200).trim() || d.ai.model,
     },
   };
+  // Recording must keep a whole clip, with a minute to spare.
+  const longest = [config, ...config.channels.map((ch) => channelConfig(config, ch))].map(
+    ({ clip }) => Math.max(clip.preRollSeconds + clip.postRollSeconds, clip.maxSeconds),
+  );
+  config.bufferMinutes = Math.max(config.bufferMinutes, Math.ceil(Math.max(...longest) / 60) + 1);
+  return config;
+}
+
+// Letters, digits and a few separators only: the name ends up in clip file
+// names and ffmpeg filter arguments.
+function safeName(v: unknown) {
+  const name = str(v, "", 60).replace(/[^\p{L}\p{N} _.-]/gu, "_").trim();
+  return /^\.*$/.test(name) ? "" : name;
 }
 
 const aiUrl = (v: unknown) => {
-  const url = typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
+  let url = typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
+  if (url && !/^[a-z][\w+.-]*:\/\//i.test(url)) url = `http://${url}`;
   return /^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url) ? url : null;
 };
 
@@ -479,7 +525,8 @@ const setPath = (obj: Record<string, unknown>, key: string, value: unknown) => {
 // common settings.
 export function normalizeChannelSettings(input: unknown): ChannelSettings {
   if (!isObject(input)) return {};
-  const clean = normalizeConfig({ clip: input.clip, subtitles: input.subtitles, detector: input.detector });
+  // The current version, so the old-config migration doesn't rewrite overrides.
+  const clean = normalizeConfig({ version: defaults.version, clip: input.clip, subtitles: input.subtitles, detector: input.detector });
   const out: Record<string, unknown> = {};
   for (const key of CHANNEL_SETTINGS) {
     if (getPath(input, key) !== undefined) setPath(out, key, getPath(clean, key));
@@ -489,7 +536,11 @@ export function normalizeChannelSettings(input: unknown): ChannelSettings {
 
 // The settings a channel's clips are made with.
 export function channelConfig(config: Config, channel: ChannelConfig | undefined): Config {
-  return channel?.settings ? merge(config, channel.settings) : config;
+  if (!channel?.settings) return config;
+  const merged = merge(config, channel.settings);
+  // The channel's own max can be below the common min, or the other way round.
+  const { minSeconds, maxSeconds } = merged.clip;
+  return { ...merged, clip: { ...merged.clip, minSeconds: Math.min(minSeconds, maxSeconds) } };
 }
 
 export const imagesDir = (config: Config) => path.resolve(root, config.workDir, "images");
