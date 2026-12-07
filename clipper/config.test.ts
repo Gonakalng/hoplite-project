@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { channelConfig, normalizeChannelSettings, normalizeConfig } from "./config.ts";
+import {
+  channelConfig,
+  channelName,
+  defaults,
+  loadConfig,
+  normalizeChannelSettings,
+  normalizeConfig,
+  root,
+  uniqueChannelName,
+} from "./config.ts";
 import { layoutFilter, titleY } from "./layout.ts";
 
 test("a streamer's own settings keep only allowed keys, clamped", () => {
@@ -68,4 +80,145 @@ test("an old chat floor of 15 or 25 messages drops to 6 so small streams can tri
   assert.equal(config.detector.chat.minMessages, 6);
   assert.equal(config.channels[0].settings?.detector?.chat?.minMessages, 6);
   assert.equal(config.channels[1].settings?.detector?.chat?.minMessages, 40);
+});
+
+const OLD_VALUES = {
+  clip: { postRollSeconds: 10, preRollSeconds: 25, minSeconds: 10 },
+  detector: { chat: { minMessages: 15 } },
+};
+
+test("saving a streamer's settings doesn't run the old-config migration on them", () => {
+  assert.deepEqual(normalizeChannelSettings(OLD_VALUES), OLD_VALUES);
+});
+
+test("a current-version config keeps a streamer's values that match old defaults", () => {
+  const config = normalizeConfig({ version: 3, channels: [{ url: "https://twitch.tv/a", settings: OLD_VALUES }] });
+  assert.deepEqual(config.channels[0].settings, OLD_VALUES);
+  assert.deepEqual(normalizeConfig(config).channels[0].settings, OLD_VALUES);
+});
+
+test("a config without a version still migrates a streamer's old values", () => {
+  const config = normalizeConfig({ channels: [{ url: "https://twitch.tv/a", settings: OLD_VALUES }] });
+  assert.deepEqual(config.channels[0].settings, {
+    clip: { postRollSeconds: 20, preRollSeconds: 45, minSeconds: 15 },
+    detector: { chat: { minMessages: 6 } },
+  });
+});
+
+test("channel names come from the page, not its suffix", () => {
+  const name = (url: string) => channelName({ url });
+  assert.equal(name("https://www.youtube.com/@alpha/live"), "alpha");
+  assert.equal(name("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(name("https://www.twitch.tv/foo/videos"), "foo");
+  assert.equal(name("https://www.youtube.com/live/abc123"), "abc123");
+  assert.equal(name("https://www.youtube.com/channel/UCabc/live"), "UCabc");
+  assert.equal(name("https://www.twitch.tv/live"), "live");
+  assert.equal(name("https://kick.com/"), "kick.com");
+  assert.equal(channelName({ url: "https://twitch.tv/x", name: "own" }), "own");
+});
+
+test("a taken name gets the site, then a number", () => {
+  const twitch = { url: "https://www.twitch.tv/foo" };
+  const kick = { url: "https://kick.com/foo" };
+  assert.equal(uniqueChannelName(["bar"], twitch), "foo");
+  assert.equal(uniqueChannelName(["foo"], kick), "foo_kick");
+  assert.equal(uniqueChannelName(new Set(["foo", "foo_kick"]), kick), "foo_kick2");
+  assert.equal(uniqueChannelName(["foo", "foo_kick", "foo_kick2"], kick), "foo_kick3");
+});
+
+test("a channel name keeps only letters, digits and a few separators", () => {
+  const name = (value: unknown) =>
+    normalizeConfig({ channels: [{ url: "https://twitch.tv/a", name: value }] }).channels[0].name;
+  assert.equal(name("it's, [a];b:c/d\\e"), "it_s_ _a__b_c_d_e");
+  assert.equal(name("  Стример-1.x  "), "Стример-1.x");
+  assert.equal(name("   "), undefined);
+  assert.equal(name(".."), undefined);
+  assert.equal(name(42), undefined);
+});
+
+test("channels can't share a name or a link", () => {
+  const config = normalizeConfig({
+    channels: [
+      { url: "https://www.twitch.tv/foo" },
+      { url: "https://www.twitch.tv/foo", paused: true },
+      { url: "https://kick.com/foo" },
+      { url: "https://www.twitch.tv/foo/videos" },
+      { url: "https://example.com/z", name: "foo" },
+    ],
+  });
+  assert.deepEqual(
+    config.channels.map((ch) => [ch.url, channelName(ch)]),
+    [
+      ["https://www.twitch.tv/foo", "foo"],
+      ["https://kick.com/foo", "foo_kick"],
+      ["https://www.twitch.tv/foo/videos", "foo_twitch"],
+      ["https://example.com/z", "foo_example"],
+    ],
+  );
+  assert.deepEqual(normalizeConfig(config).channels, config.channels);
+});
+
+test("a section set to null or a config that isn't an object falls back to the defaults", () => {
+  const sections = ["clip", "subtitles", "detector", "publish", "select", "ai"];
+  const broken = normalizeConfig(Object.fromEntries(sections.map((s) => [s, null])));
+  assert.deepEqual(broken, defaults);
+  assert.deepEqual(normalizeConfig({ detector: { chat: null, audio: 5 } }).detector, defaults.detector);
+  assert.deepEqual(normalizeConfig({ clip: { focus: null } }).clip.focus, defaults.clip.focus);
+  for (const input of [null, [], "text", 7, undefined]) assert.deepEqual(normalizeConfig(input), defaults);
+});
+
+test("a config file saved with a byte-order mark loads", () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "clipper-config-")), "clipper.config.json");
+  writeFileSync(file, "\uFEFF" + JSON.stringify({ panelPort: 5555 }));
+  assert.equal(loadConfig(file).panelPort, 5555);
+});
+
+test("an AI address without a scheme gets http://, a broken one falls back", () => {
+  const url = (value: unknown) => normalizeConfig({ ai: { url: value } }).ai.url;
+  assert.equal(url("localhost:1234/v1"), "http://localhost:1234/v1");
+  assert.equal(url(" 192.168.0.5:1234/v1/ "), "http://192.168.0.5:1234/v1");
+  assert.equal(url("https://llm.local/v1"), "https://llm.local/v1");
+  assert.equal(url("ftp://host/v1"), defaults.ai.url);
+  assert.equal(url("not a url"), defaults.ai.url);
+  assert.equal(url(""), defaults.ai.url);
+});
+
+test("a streamer's own min and max clip length never end up reversed", () => {
+  const config = normalizeConfig({
+    clip: { minSeconds: 30 },
+    channels: [
+      { url: "https://twitch.tv/short", settings: { clip: { maxSeconds: 12 } } },
+      { url: "https://twitch.tv/long", settings: { clip: { minSeconds: 50 } } },
+    ],
+  });
+  const short = channelConfig(config, config.channels[0]).clip;
+  assert.deepEqual([short.minSeconds, short.maxSeconds], [12, 12]);
+  const long = channelConfig(config, config.channels[1]).clip;
+  assert.deepEqual([long.minSeconds, long.maxSeconds], [50, 60]);
+  assert.equal(config.clip.minSeconds, 30);
+});
+
+test("the recording buffer covers the longest clip any channel can make, plus a minute", () => {
+  const buffer = (input: object) => normalizeConfig(input).bufferMinutes;
+  assert.equal(buffer({}), 10);
+  assert.equal(buffer({ bufferMinutes: 2 }), 3);
+  assert.equal(buffer({ bufferMinutes: 2, clip: { preRollSeconds: 120, postRollSeconds: 60 } }), 4);
+  assert.equal(buffer({ bufferMinutes: 2, clip: { maxSeconds: 180 } }), 4);
+  assert.equal(buffer({ bufferMinutes: 2, clip: { preRollSeconds: 10, postRollSeconds: 0, maxSeconds: 10 } }), 2);
+  assert.equal(
+    buffer({
+      bufferMinutes: 2,
+      channels: [{ url: "https://twitch.tv/a", settings: { clip: { preRollSeconds: 120, postRollSeconds: 40 } } }],
+    }),
+    4,
+  );
+  assert.equal(buffer({ bufferMinutes: 60, clip: { maxSeconds: 180 } }), 60);
+});
+
+test("the example config, once normalised, matches the code defaults", () => {
+  const example = JSON.parse(readFileSync(path.join(root, "clipper.config.example.json"), "utf8"));
+  const strip = (config: ReturnType<typeof normalizeConfig>) =>
+    JSON.parse(JSON.stringify(config, (key, value) => (key === "channels" || key === "keywords" ? undefined : value)));
+  assert.equal(example.version, defaults.version);
+  assert.deepEqual(strip(normalizeConfig(example)), strip(defaults));
 });

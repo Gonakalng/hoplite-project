@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CAM_MAX_H, CAM_MIN_H, chooseLayout, OUT_W } from "./layout.ts";
+import { CAM_MAX_H, CAM_MIN_H, chooseLayout, type Layout, layoutFilter, OUT_W } from "./layout.ts";
 
 const face = (x: number, y: number, w = 0.03, h = 0.06) => ({ x, y, w, h, score: 1 });
 const aspect = 16 / 9;
@@ -74,4 +74,21 @@ test("zoom keeps the faces centered and inside the crop", () => {
 test("camera on the whole screen: 9:16 crop around the face", () => {
   const layout = chooseLayout([face(0.6, 0.2, 0.15, 0.3)], aspect);
   assert.equal(layout.kind, "face");
+});
+
+test("layoutFilter reads the stream from the given label and from [0:v] by default", () => {
+  const rect = { x: 0.1, y: 0.1, w: 0.3, h: 0.3 };
+  const layouts: Layout[] = [
+    { kind: "blur" },
+    { kind: "face", crop: rect },
+    { kind: "split", cam: rect, camH: 600, game: rect },
+    { kind: "fidget", cam: rect, camH: 600 },
+    { kind: "image", camH: 600 },
+  ];
+  for (const layout of layouts) {
+    assert.match(layoutFilter(layout, null), /\[0:v\]/);
+    const relabeled = layoutFilter(layout, null, "[tv]");
+    assert.match(relabeled, /\[tv\]/);
+    assert.doesNotMatch(relabeled, /\[0:v\]/);
+  }
 });
