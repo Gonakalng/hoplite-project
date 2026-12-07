@@ -107,3 +107,64 @@ test("silence and NaN don't break the audio baseline", () => {
   assert.equal(d.addLoudness(-18, 62 * 2000), null);
   assert.ok(d.addLoudness(-18, 63 * 2000));
 });
+
+const HOUR = 3_600_000;
+
+test("after a long gap the old stream's loudness is not the baseline", () => {
+  const d = make();
+  for (let i = 0; i < 80; i++) d.addLoudness(-30, i * 2000);
+  const base = 2 * HOUR;
+  d.startSession(2 * HOUR);
+  for (let i = 0; i < 10; i++) assert.equal(d.addLoudness(-15, base + i * 2000), null);
+  // The new stream's own baseline is learned from scratch.
+  assert.equal(Number.isNaN(d.stats.loudnessUsual), false);
+  assert.equal(d.stats.loudnessUsual, -15);
+});
+
+test("a short gap keeps the loudness baseline", () => {
+  const d = make();
+  for (let i = 0; i < 80; i++) d.addLoudness(-30, i * 2000);
+  d.startSession(20_000);
+  const base = 160_000 + 20_000;
+  assert.equal(d.addLoudness(-15, base), null);
+  assert.ok(d.addLoudness(-15, base + 2000));
+});
+
+test("a surge that was hot when ticks stopped does not carry its old time", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  // Hot for 3 s (under sustainSeconds), then the stream drops.
+  assert.deepEqual(feed(d, 120, 123, 40), []);
+  assert.ok(d.lastHotAt > 0);
+  d.startSession(20_000);
+  const fired: number[] = [];
+  for (let s = 1000; s < 1010; s++) {
+    for (let i = 0; i < 40; i++) d.addChatMessage("hi", s * 1000 + i);
+    const trigger = d.tickChat(s * 1000 + 999);
+    if (trigger) {
+      fired.push(s);
+      assert.ok(trigger.at >= 1000 * 1000, `old time kept: ${trigger.at}`);
+    }
+  }
+  assert.equal(fired.length, 1);
+});
+
+test("a long gap makes chat warm up again and the cooldown stays", () => {
+  const d = make();
+  feed(d, 0, 120, 1);
+  assert.equal(feed(d, 120, 140, 8).length, 1);
+  d.startSession(HOUR);
+  assert.equal(d.lastHotAt, -Infinity);
+  // Warm-up: no trigger on a surge right after the new stream started.
+  assert.deepEqual(feed(d, 5000, 5030, 10), []);
+});
+
+test("trimChat drops old messages without ticking", () => {
+  const d = make();
+  d.addChatMessage("hi", 1000, "a");
+  d.trimChat(1000 + 3600_000);
+  d.tickChat(1000 + 3600_000);
+  assert.equal(d.stats.chat, 0);
+  const recent = (d as unknown as { chatRecent: unknown[] }).chatRecent;
+  assert.equal(recent.length, 0);
+});

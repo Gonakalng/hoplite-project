@@ -23,8 +23,13 @@ console.log(`Панель управления: ${url}`);
 if (!process.env.CLIPPER_NO_BROWSER) openBrowser(url);
 void app.start();
 
+// The first Ctrl+C lets the clips being cut finish (up to a minute); the
+// second one exits at once.
+let stopping = false;
 process.on("SIGINT", () => {
-  console.log("Останавливаюсь...");
-  app.stop();
-  setTimeout(() => process.exit(0), 3000).unref();
+  if (stopping) process.exit(0);
+  stopping = true;
+  console.log("Останавливаюсь: доделываю клипы, это может занять до минуты. Ещё раз Ctrl+C — выйти сразу.");
+  const cap = new Promise((resolve) => setTimeout(resolve, 60_000));
+  void Promise.race([app.stop(), cap]).finally(() => process.exit(0));
 });
