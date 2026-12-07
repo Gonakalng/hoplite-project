@@ -1,6 +1,7 @@
 import type { Config } from "./config.ts";
 
-export type Trigger = { at: number; reason: string };
+// `past`: reported after the moment was over, so it can't still be going on.
+export type Trigger = { at: number; reason: string; past?: boolean };
 
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -18,6 +19,8 @@ export class HighlightDetector {
   private chatStartedAt: number | null = null;
   private loudness: number[] = [];
   private lastTrigger = -Infinity;
+  // When the moments of the last hour were, so one reported late isn't taken twice.
+  private taken: number[] = [];
   // Since when chat / sound have been above the bar without a break.
   private chatHotSince: number | null = null;
   private loudSince: number | null = null;
@@ -167,13 +170,29 @@ export class HighlightDetector {
   }
 
   manual(now: number): Trigger {
-    this.lastTrigger = now;
+    this.take(now);
     return { at: now, reason: "вручную" };
+  }
+
+  // A moment someone else noticed (viewers clipped it), reported a while
+  // after it happened. Not a new one when it is within the cooldown of a
+  // moment already taken, before or after it.
+  external(at: number, reason: string): Trigger | null {
+    const cooldown = this.opts.cooldownSeconds * 1000;
+    if (this.taken.some((t) => Math.abs(at - t) < cooldown)) return null;
+    this.take(at);
+    return { at, reason, past: true };
   }
 
   private fire(at: number, reason: string): Trigger | null {
     if (at - this.lastTrigger < this.opts.cooldownSeconds * 1000) return null;
-    this.lastTrigger = at;
+    this.take(at);
     return { at, reason };
+  }
+
+  private take(at: number) {
+    this.lastTrigger = Math.max(this.lastTrigger, at);
+    this.taken = this.taken.filter((t) => t > this.lastTrigger - HighlightDetector.KEEP_MS);
+    this.taken.push(at);
   }
 }

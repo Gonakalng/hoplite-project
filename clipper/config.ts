@@ -60,6 +60,7 @@ export const CHANNEL_SETTINGS = [
   "detector.chat.multiplier",
   "detector.audio.enabled",
   "detector.audio.thresholdDb",
+  "detector.viewerClips.enabled",
 ] as const;
 
 // How much each kind of moment counts when choosing what to cut, 0-10.
@@ -153,6 +154,8 @@ export type Config = {
       baselineSeconds: number;
       thresholdDb: number;
     };
+    // Twitch only: clips viewers make of the stream, looked up once a minute.
+    viewerClips: { enabled: boolean };
   };
   publish: {
     youtube: {
@@ -219,6 +222,7 @@ export const defaults: Config = {
       keywords: [],
     },
     audio: { enabled: true, baselineSeconds: 120, thresholdDb: 10 },
+    viewerClips: { enabled: true },
   },
   publish: {
     youtube: {
@@ -410,6 +414,7 @@ export function normalizeConfig(input: unknown): Config {
         baselineSeconds: num(c.detector.audio.baselineSeconds, d.detector.audio.baselineSeconds, 20, 1800),
         thresholdDb: num(c.detector.audio.thresholdDb, d.detector.audio.thresholdDb, 3, 40),
       },
+      viewerClips: { enabled: bool(c.detector.viewerClips.enabled, d.detector.viewerClips.enabled) },
     },
     publish: {
       youtube: {

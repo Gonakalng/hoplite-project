@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
-import { aiEdit, combine, judgeMoment, pickBest } from "./judge.ts";
+import { aiEdit, combine, judgeMoment, pickBest, withViewers } from "./judge.ts";
 import { localStatus, pickModel } from "./llm.ts";
 import type { ChatLine, EditPlan } from "./story.ts";
 
@@ -51,6 +51,20 @@ test("unrecognised speech neither helps nor hurts", () => {
 test("the model weighs more than the rules", () => {
   assert.equal(combine({ score: 5, why: [] }, { score: 9, why: "смешно" }).score, 7.4);
   assert.equal(combine({ score: 5, why: ["x"] }, null).score, 5);
+});
+
+test("viewers who clipped the moment themselves raise its score, several of them more", () => {
+  const judged = { score: 3.2, why: ["яркий пик"] };
+  assert.equal(withViewers(judged, 0), judged);
+  assert.deepEqual(withViewers(judged, 1), { score: 5.2, why: ["зритель сделал клип", "яркий пик"] });
+  assert.deepEqual(withViewers(judged, 4), { score: 6.2, why: ["клипов зрителей: 4", "яркий пик"] });
+  assert.equal(withViewers({ score: 9, why: [] }, 3).score, 10);
+});
+
+test("more viewer clips arriving later add only the difference", () => {
+  const first = withViewers({ score: 3, why: ["яркий пик"] }, 1);
+  assert.deepEqual(withViewers(first, 3, 1), { score: 6, why: ["клипов зрителей: 3", "яркий пик"] });
+  assert.equal(withViewers(first, 1, 1), first);
 });
 
 test("a round keeps the best few above the bar", () => {

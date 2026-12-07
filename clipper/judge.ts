@@ -75,6 +75,22 @@ export function combine(auto: Judgement, ai: { score: number; why: string } | nu
   return { score: round(ai.score * 0.6 + auto.score * 0.4), why: [ai.why ? `нейросеть: ${ai.why}` : "нейросеть", ...auto.why] };
 }
 
+// Viewers clipping the moment themselves is the surest sign it was worth it,
+// whatever the rules and the model made of it: one such clip is enough to
+// lift a moment with nothing else going for it to the default passing score.
+// Several viewers agreeing count for more.
+const viewerBonus = (clips: number) => (clips <= 0 ? 0 : clips === 1 ? 2 : clips === 2 ? 2.5 : 3);
+const viewerWhy = (clips: number) => (clips === 1 ? "зритель сделал клип" : `клипов зрителей: ${clips}`);
+
+// `counted`: how many viewer clips the score already includes.
+export function withViewers(judgement: Judgement, clips: number, counted = 0): Judgement {
+  if (clips <= counted) return judgement;
+  return {
+    score: round(clamp(judgement.score + viewerBonus(clips) - viewerBonus(counted), 0, 10)),
+    why: [viewerWhy(clips), ...judgement.why.filter((w) => w !== viewerWhy(counted))],
+  };
+}
+
 export type Candidate = { id: string; score: number };
 
 // Which of the collected moments to keep: the best few scored high enough.
