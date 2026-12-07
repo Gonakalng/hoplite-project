@@ -31,9 +31,12 @@ import { listViewerClips, ViewerClips, type ViewerMoment } from "./viewers.ts";
 const VIEWER_CLIPS_MS = 60_000;
 // On the biggest channels viewers clip a dozen moments an hour, in bursts of
 // up to one a minute, and every cut takes the computer a minute or two. So
-// only this many of them start a clip of their own per ten minutes.
+// only this many of them start a clip of their own each time Twitch refreshes
+// its list. That is every ten minutes, noticed up to a minute late: the
+// window is shorter, or a batch noticed early would find the last one's
+// moments still counted and be passed over whole.
 const VIEWER_MOMENTS = 2;
-const VIEWER_MOMENTS_MS = 10 * 60_000;
+const VIEWER_MOMENTS_MS = 8 * 60_000;
 
 export type Platform = "youtube" | "tiktok";
 
@@ -282,10 +285,10 @@ class ChannelRunner {
       this.clip(trigger);
     }
     if (skipped.length) {
-      this.log(`зрители вырезали ещё моментов: ${skipped.length}. Не режу их: по клипам зрителей не больше ${VIEWER_MOMENTS} за 10 минут`);
+      this.log(`зрители вырезали ещё моментов: ${skipped.length}. Не режу их: по клипам зрителей не больше ${VIEWER_MOMENTS} за одно обновление списка`);
     }
   }
-  // When the viewer moments of the last ten minutes were taken.
+  // When the viewer moments of the last few minutes were taken.
   private viewerTaken: number[] = [];
 
   private clip(trigger: Trigger, manual = false) {

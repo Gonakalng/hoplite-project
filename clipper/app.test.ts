@@ -137,7 +137,7 @@ test("a moment viewers clipped: a vote for the clip in selection, a second look 
   await close();
 });
 
-test("of many moments viewers clipped at once only the two most clipped are cut, and more ten minutes later", async (t) => {
+test("of many moments viewers clipped at once only the two most clipped are cut, and more at Twitch's next list refresh", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const { app, runner, logs, taken, now, pressed, report, close } = watching(12);
   const skipped = () => logs.filter((l) => l.startsWith("зрители вырезали ещё моментов"));
@@ -155,7 +155,7 @@ test("of many moments viewers clipped at once only the two most clipped are cut,
     pressed("d2", two + 9000, "двое, второй"),
   );
   assert.deepEqual(taken, ["трое", "двое"]);
-  assert.deepEqual(skipped(), ["зрители вырезали ещё моментов: 2. Не режу их: по клипам зрителей не больше 2 за 10 минут"]);
+  assert.deepEqual(skipped(), ["зрители вырезали ещё моментов: 2. Не режу их: по клипам зрителей не больше 2 за одно обновление списка"]);
 
   // A clip of a moment the program found by itself still gets the viewers' vote.
   const made = now - 3 * MIN;
@@ -165,10 +165,12 @@ test("of many moments viewers clipped at once only the two most clipped are cut,
   assert.deepEqual(taken, ["трое", "двое"]);
   assert.equal(skipped().length, 2);
 
-  t.mock.timers.setTime(now + 10 * MIN + 1000);
-  runner.recorder.segments.push({ ...seg(1, now, now + 10 * MIN), file: runner.recorder.segments[0].file });
-  report(pressed("g", now + 8 * MIN, "через десять минут"));
-  assert.deepEqual(taken, ["трое", "двое", "через десять минут"]);
+  // Twitch refreshes the list every ten minutes; the program can notice it up
+  // to a minute early, and the new batch must not be passed over for that.
+  t.mock.timers.setTime(now + 9 * MIN);
+  runner.recorder.segments.push({ ...seg(1, now, now + 9 * MIN), file: runner.recorder.segments[0].file });
+  report(pressed("g", now + 7 * MIN, "следующая пачка"));
+  assert.deepEqual(taken, ["трое", "двое", "следующая пачка"]);
 
   await close();
 });
