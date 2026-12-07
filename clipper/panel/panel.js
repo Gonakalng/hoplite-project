@@ -805,6 +805,16 @@ function announceLive() {
   }
 }
 
+function renderBench() {
+  const { running, at, lines, error } = state.bench;
+  const button = $("#bench-run");
+  button.disabled = running;
+  button.textContent = running ? "Замеряю, это несколько минут..." : at ? "Замерить заново" : "Замерить";
+  const shown = error ? [`Замер не удался: ${error}`] : lines.length ? [`Замер от ${timeOf(at)}:`, ...lines] : ["Замера ещё не было."];
+  $("#bench-lines").replaceChildren(...shown.map((text) => el("li", {}, text)));
+}
+$("#bench-run").addEventListener("click", () => run(api("POST", "/api/bench")));
+
 function render() {
   announceLive();
   renderStatus();
@@ -813,6 +823,7 @@ function render() {
   renderYoutube();
   renderTiktok();
   renderTelegram();
+  renderBench();
 }
 
 async function connect() {
