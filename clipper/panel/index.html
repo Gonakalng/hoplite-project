@@ -460,6 +460,17 @@
             </label>
           </fieldset>
 
+          <fieldset id="bench">
+            <legend>Замер компьютера</legend>
+            <p class="hint">
+              Показывает, сколько часов стрима в сутки этот компьютер успеет разобрать: как быстро он распознаёт речь, как быстро отвечает нейросеть и кодируется видео.
+              Занимает несколько минут, в первый раз скачивается модель распознавания речи (около 150 МБ). Запускайте, когда клипы не режутся, иначе числа выйдут заниженными.
+              Нейросеть замеряется, если она включена или её модель уже скачана.
+            </p>
+            <ul id="bench-lines" class="bench-lines"></ul>
+            <button type="button" id="bench-run" class="ghost">Замерить</button>
+          </fieldset>
+
           <fieldset id="youtube">
             <legend>Публикация в YouTube Shorts</legend>
             <div class="yt-connected" hidden>
