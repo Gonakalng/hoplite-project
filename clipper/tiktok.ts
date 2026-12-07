@@ -81,10 +81,11 @@ function explain(code: string | undefined, message: string) {
   }
 }
 
-// Files under 5 MB go in one piece; otherwise 10 MB pieces, the last one
-// taking the remainder (TikTok allows 5–64 MB, the last up to 128 MB).
+// Up to 10 MB goes in one piece (chunk_size may not exceed the file); larger
+// files in 10 MB pieces, the last one taking the remainder (TikTok allows
+// 5–64 MB, the last up to 128 MB).
 export function tiktokChunks(size: number) {
-  const chunk = size < 5 * 1024 * 1024 ? size : 10 * 1024 * 1024;
+  const chunk = Math.min(size, 10 * 1024 * 1024);
   const count = Math.max(1, Math.floor(size / chunk));
   return { chunk, count };
 }
