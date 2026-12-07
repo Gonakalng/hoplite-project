@@ -29,6 +29,11 @@ import { listViewerClips, ViewerClips, type ViewerMoment } from "./viewers.ts";
 
 // How often Twitch is asked which clips viewers made.
 const VIEWER_CLIPS_MS = 60_000;
+// On the biggest channels viewers clip a dozen moments an hour, in bursts of
+// up to one a minute, and every cut takes the computer a minute or two. So
+// only this many of them start a clip of their own per ten minutes.
+const VIEWER_MOMENTS = 2;
+const VIEWER_MOMENTS_MS = 10 * 60_000;
 
 export type Platform = "youtube" | "tiktok";
 
@@ -238,13 +243,20 @@ class ChannelRunner {
 
   // Viewers clipped these moments. A clip of one that waits in this round's
   // selection gets their vote; one the rules passed on as weak is cut after
-  // all; one nobody noticed becomes a moment of its own.
+  // all; one nobody noticed becomes a moment of its own. When there are more
+  // new ones than may be cut, those clipped by the most viewers go first.
   private viewerMoments(moments: ViewerMoment[]) {
     const recordedFrom = this.recorder.segments[0]?.wallStart ?? Infinity;
     const cooldown = this.config.detector.cooldownSeconds * 1000;
-    for (const { at, title } of moments) {
+    const now = Date.now();
+    this.viewerTaken = this.viewerTaken.filter((taken) => taken > now - VIEWER_MOMENTS_MS);
+    const ranked = moments
       // Clipped before this recording began: nothing to cut it from.
-      if (at < recordedFrom) continue;
+      .filter((m) => m.at >= recordedFrom)
+      .map((m) => ({ ...m, votes: this.votes(m.at) }))
+      .sort((a, b) => b.votes - a.votes);
+    const skipped: number[] = [];
+    for (const { at, title } of ranked) {
       const near = (other: number) => Math.abs(at - other) < cooldown;
       const made = this.app.clips.clips.find((c) => c.channel === this.name && c.candidate && near(Date.parse(c.at)));
       if (made) {
@@ -256,12 +268,25 @@ class ChannelRunner {
         this.app.changed();
         continue;
       }
-      const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
       const weak = this.weak.findIndex(near);
+      // Cut already, being cut, or passed over a moment ago.
+      if ((weak < 0 && this.detector.isTaken(at)) || skipped.some(near)) continue;
+      if (this.viewerTaken.length >= VIEWER_MOMENTS) {
+        skipped.push(at);
+        continue;
+      }
+      const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
       const trigger = weak >= 0 ? { at: this.weak.splice(weak, 1)[0], reason, past: true } : this.detector.external(at, reason);
-      if (trigger) this.clip(trigger);
+      if (!trigger) continue;
+      this.viewerTaken.push(now);
+      this.clip(trigger);
+    }
+    if (skipped.length) {
+      this.log(`зрители вырезали ещё моментов: ${skipped.length}. Не режу их: по клипам зрителей не больше ${VIEWER_MOMENTS} за 10 минут`);
     }
   }
+  // When the viewer moments of the last ten minutes were taken.
+  private viewerTaken: number[] = [];
 
   private clip(trigger: Trigger, manual = false) {
     if (this.stopping || !this.recorder.live) return;
