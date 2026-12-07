@@ -318,6 +318,8 @@ function clipCard(clip) {
   return card;
 }
 
+const publishAttempts = new Map();
+
 function renderClips() {
   const list = $("#clips");
   const seen = new Set();
@@ -359,23 +361,45 @@ function renderClips() {
 
     // Rebuilt only when what it shows changes, so clicks aren't lost.
     const actions = $(".actions", card);
-    const key = `${clip.youtubeId}|${clip.publishError}|${clip.tiktokId}|${clip.tiktokError}`;
+    const uploading = clip.uploading ?? [];
+    const key = `${clip.youtubeId}|${clip.publishError}|${clip.tiktokId}|${clip.tiktokError}|${uploading}|${publishAttempts.get(clip.id) ?? 0}`;
     if (actions.dataset.key !== key) {
       actions.dataset.key = key;
-      const publishButton = (platform, label) =>
-        el(
+      const publishButton = (platform, label) => {
+        // While the program is uploading, the button says so and waits.
+        const busy = uploading.includes(platform);
+        return el(
           "button",
           {
             class: "primary",
+            ...(busy ? { disabled: "" } : {}),
             title: `Опубликовать в ${platform === "tiktok" ? "TikTok" : "YouTube"}`,
             onclick: (event) => {
-              event.target.disabled = true;
-              event.target.textContent = "Загружаю...";
-              run(api("POST", `/api/clips/${encodeURIComponent(clip.id)}/publish`, { platform }));
+              event.currentTarget.disabled = true;
+              event.currentTarget.textContent = "Загружаю...";
+              // An attempt that leaves the clip's fields as they were (YouTube
+              // still not connected) wouldn't rebuild the buttons by itself.
+              const done = () => {
+                publishAttempts.set(clip.id, (publishAttempts.get(clip.id) ?? 0) + 1);
+                renderClips();
+              };
+              // The answer comes with the new state, so the button is rebuilt
+              // from what the program is really doing.
+              api("POST", `/api/clips/${encodeURIComponent(clip.id)}/publish`, { platform }).then(
+                (next) => {
+                  if (next?.clips) state = next;
+                  done();
+                },
+                (error) => {
+                  toast(error.message, true);
+                  done();
+                },
+              );
             },
           },
-          label,
+          busy ? "Загружаю..." : label,
         );
+      };
       actions.replaceChildren(
         clip.youtubeId
           ? el("a", { class: "ghost published", href: `https://youtube.com/shorts/${clip.youtubeId}`, target: "_blank", rel: "noreferrer" }, "✓ YouTube")
