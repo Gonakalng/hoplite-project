@@ -1,0 +1,43 @@
+{
+  "name": "remotion-elevenlabs",
+  "version": "1.0.0",
+  "description": "Remotion videos narrated by ElevenLabs",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": "^22.18.0 || >=24"
+  },
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@remotion/captions": "4.0.547",
+    "@remotion/cli": "4.0.547",
+    "@remotion/google-fonts": "4.0.547",
+    "@remotion/install-whisper-cpp": "4.0.547",
+    "@remotion/media": "4.0.547",
+    "mediabunny": "1.66.0",
+    "onnxruntime-node": "^1.31.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.547"
+  },
+  "devDependencies": {
+    "@remotion/eslint-config-flat": "4.0.547",
+    "@types/node": "^24.19.4",
+    "@types/react": "19.3.0",
+    "@types/web": "0.0.166",
+    "eslint": "10.15.0",
+    "prettier": "3.8.1",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "dev": "remotion studio",
+    "voiceover": "node --env-file-if-exists=.env scripts/generate-voiceover.ts",
+    "backgrounds": "node scripts/render-backgrounds.ts",
+    "render": "remotion render Episode out/episode.mp4",
+    "build": "remotion bundle",
+    "upgrade": "remotion upgrade",
+    "clipper": "node --env-file-if-exists=.env clipper/index.ts",
+    "test": "node --test clipper/*.test.ts",
+    "lint": "eslint src scripts clipper && tsc"
+  }
+}

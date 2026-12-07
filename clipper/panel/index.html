@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Нарезчик стримов</title>
+    <link rel="icon" href="icon.svg" />
+    <script>
+      // Apply the saved theme before the first paint, so there is no flash.
+      (function () {
+        var theme = "arcade";
+        try {
+          var saved = window.localStorage.getItem("clipper-theme");
+          if (/^(studio|arcade|aurora|brutal|blue|manga|neon|light)$/.test(saved)) theme = saved;
+        } catch (e) {}
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+    <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="fx.css" />
+    <link rel="stylesheet" href="themes.css" />
+    <link rel="stylesheet" href="theme-arcade.css" />
+    <link rel="stylesheet" href="theme-aurora.css" />
+    <link rel="stylesheet" href="theme-brutal.css" />
+  </head>
+  <body>
+    <div class="wallpaper" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <header class="top">
+      <div class="brand">
+        <button type="button" class="mascot" id="mascot" aria-label="Клипик — талисман. Нажмите, он что-нибудь скажет">
+          <svg class="m-blue" viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ab0ff" /><stop offset="1" stop-color="#2f6bff" /></linearGradient>
+            </defs>
+            <ellipse class="m-shadow" cx="32" cy="60.5" rx="15" ry="2.6" />
+            <g class="m-body">
+              <g class="m-blades">
+                <g class="blade b1"><path d="M32 17 L22 3 Q21 1.5 23.5 2 L35 14 Z" /></g>
+                <g class="blade b2"><path d="M32 17 L42 3 Q43 1.5 40.5 2 L29 14 Z" /></g>
+                <circle cx="32" cy="16" r="2.6" class="pivot" />
+              </g>
+              <rect x="9" y="16" width="46" height="40" rx="17" fill="url(#mg)" />
+              <rect x="13" y="19" width="38" height="10" rx="5" fill="#fff" opacity=".18" />
+              <circle cx="18" cy="42" r="3.4" fill="#ff8fb1" opacity=".75" />
+              <circle cx="46" cy="42" r="3.4" fill="#ff8fb1" opacity=".75" />
+              <g class="m-eyes">
+                <ellipse cx="24" cy="35" rx="4.6" ry="5.6" fill="#fff" />
+                <ellipse cx="40" cy="35" rx="4.6" ry="5.6" fill="#fff" />
+                <circle class="pupil" cx="25" cy="36" r="2.4" fill="#0b1734" />
+                <circle class="pupil" cx="41" cy="36" r="2.4" fill="#0b1734" />
+              </g>
+              <g class="m-happy"><path d="M19.5 36 Q24 30 28.5 36" /><path d="M35.5 36 Q40 30 44.5 36" /></g>
+              <path class="m-smile" d="M26 45 Q32 50.5 38 45" />
+              <path class="m-open" d="M25 44 Q32 55 39 44 Z" />
+            </g>
+          </svg>
+          <svg class="m-manga" viewBox="0 0 64 64" aria-hidden="true">
+            <ellipse class="m-shadow" cx="32" cy="60.5" rx="15" ry="2.6" />
+            <g class="m-body">
+              <g class="m-blades">
+                <g class="blade b1"><path d="M32 17 L22 3 Q21 1.5 23.5 2 L35 14 Z" /></g>
+                <g class="blade b2"><path d="M32 17 L42 3 Q43 1.5 40.5 2 L29 14 Z" /></g>
+                <circle cx="32" cy="16" r="2.6" class="pivot" />
+              </g>
+              <rect class="mm-face" x="9" y="16" width="46" height="40" rx="17" />
+              <path class="mm-hair" d="M9.5 33 C8 22 14 15.5 22 16 L19 25 L27 17 L32 26 L38 17 L45 25 L42 16 C51 15.5 56 22 54.5 33 C50 28 46 26 42 25 C36 31 28 31 22 25 C18 26 14 28 9.5 33 Z" />
+              <g class="mm-tone"><path d="M13 47 L19 41 M16 50 L23 43 M45 41 L51 47 M42 43 L48 50" /></g>
+              <g class="m-eyes">
+                <ellipse class="mm-eye" cx="24" cy="38" rx="5.4" ry="6.6" />
+                <ellipse class="mm-eye" cx="40" cy="38" rx="5.4" ry="6.6" />
+                <g class="pupil"><ellipse cx="24.4" cy="38.6" rx="4" ry="5.2" fill="#000" /><circle cx="22.6" cy="36" r="1.9" fill="#fff" /><circle cx="26" cy="41" r="0.9" fill="#fff" /></g>
+                <g class="pupil"><ellipse cx="40.4" cy="38.6" rx="4" ry="5.2" fill="#000" /><circle cx="38.6" cy="36" r="1.9" fill="#fff" /><circle cx="42" cy="41" r="0.9" fill="#fff" /></g>
+                <path class="mm-lash" d="M18.2 33.6 L16.4 32 M29.8 33.6 L31.4 32.4 M34.2 33.6 L32.6 32.4 M45.8 33.6 L47.6 32" />
+              </g>
+              <g class="m-happy"><path d="M19.5 39 Q24 32 28.5 39" /><path d="M35.5 39 Q40 32 44.5 39" /></g>
+              <path class="m-smile" d="M28 49 Q32 52 36 49" />
+              <path class="m-open" d="M27 47.5 Q32 56 37 47.5 Z" />
+              <path class="mm-drop" d="M52 22 Q55 27 52 29.5 Q49 27 52 22 Z" />
+            </g>
+          </svg>
+          <span class="m-bubble" role="status"></span>
+        </button>
+        <span class="brand-name">Нарезчик стримов</span>
+      </div>
+      <nav class="tabs" role="tablist">
+        <i class="tab-ind" aria-hidden="true"></i>
+        <button role="tab" data-tab="channels" aria-selected="true">Каналы</button>
+        <button role="tab" data-tab="clips">Клипы <span class="count" id="clips-count"></span></button>
+        <button role="tab" data-tab="settings">Настройки</button>
+        <button role="tab" data-tab="log">Журнал</button>
+      </nav>
+      <div class="status" id="status"><span class="dot"></span><span id="status-text">Подключаюсь...</span></div>
+      <div class="theme-picker" id="theme-picker">
+        <button type="button" class="ghost theme-btn" id="theme-btn" aria-haspopup="true" aria-expanded="false" aria-controls="theme-pop" aria-label="Оформление" title="Сменить оформление">
+          <span class="pal" aria-hidden="true">🎨</span><span class="theme-btn-text">Оформление</span>
+        </button>
+        <div class="theme-pop" id="theme-pop" role="radiogroup" aria-label="Оформление" hidden>
+          <p class="theme-pop-title">Выберите стиль</p>
+          <div class="theme-grid">
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="studio" style="--i: 0">
+              <span class="sw" data-t="studio" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>◼ Студия</b><small>спокойная тёмная</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="arcade" style="--i: 1">
+              <span class="sw" data-t="arcade" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🕹️ Аркада</b><small>киберспорт, неон и скосы</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="aurora" style="--i: 2">
+              <span class="sw" data-t="aurora" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🌌 Аврора</b><small>северное сияние и стекло</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="brutal" style="--i: 3">
+              <span class="sw" data-t="brutal" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🟨 Стрит</b><small>яркая, жирные рамки</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="blue" style="--i: 4">
+              <span class="sw" data-t="blue" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🌊 Синяя</b><small>как раньше</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="manga" style="--i: 5">
+              <span class="sw" data-t="manga" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🖋️ Манга</b><small>чёрно-белая, как комикс</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="neon" style="--i: 6">
+              <span class="sw" data-t="neon" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>🌆 Неон</b><small>синтвейв и свечение</small>
+            </button>
+            <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="light" style="--i: 7">
+              <span class="sw" data-t="light" aria-hidden="true"><i></i><i></i><i></i></span>
+              <b>☀️ Светлая</b><small>мягкие пастельные тона</small>
+            </button>
+          </div>
+        </div>
+      </div>
+      <a id="tg" class="tg-btn" href="#" title="Наш Telegram" aria-label="Telegram">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="plane" d="M21.4 3.3 2.7 10.5c-1.3.5-1.3 1.3-.2 1.6l4.8 1.5 1.8 5.6c.2.6.4.8.8.8.5 0 .7-.2 1-.5l2.4-2.3 4.9 3.6c.9.5 1.5.2 1.8-.8l3.2-15.3c.3-1.3-.5-1.9-1.5-1.5ZM8.6 13.4l9.7-6.1c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.4-1.8-4.8Z" /></svg>
+        <span>Telegram</span>
+      </a>
+    </header>
+
+    <main>
+      <div class="warn-banner" id="warning" role="alert" hidden><b>⚠</b><span></span></div>
+      <div class="ai-banner" id="ai-status" hidden><b>🧠</b><span></span></div>
+      <section id="tab-channels" class="tab">
+        <form id="add-channel" class="add">
+          <input name="url" placeholder="Ссылка на канал: twitch.tv/имя, youtube.com/@имя/live, kick.com/имя" autocomplete="off" required />
+          <button class="primary">Добавить канал</button>
+        </form>
+        <div id="channels" class="channels"></div>
+        <div id="no-channels" class="empty" hidden>
+          <div class="empty-art radar"><i></i><i></i><i></i><span>📡</span></div>
+          <p>Каналов пока нет. Вставьте ссылку на стримера выше — программа будет следить за ним и сама вырезать яркие моменты.</p>
+        </div>
+      </section>
+
+      <section id="tab-clips" class="tab" hidden>
+        <div id="clips" class="clips"></div>
+        <div id="no-clips" class="empty" hidden>
+          <div class="empty-art reel"><span class="film">🎬</span><span class="snipper">✂️</span><b>✨</b><b>✨</b><b>✨</b></div>
+          <p>Клипов пока нет. Они появятся здесь, когда программа поймает момент или вы нажмёте «Клип сейчас».</p>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="tab" hidden>
+        <form id="settings" class="settings">
+          <fieldset class="howto">
+            <legend>Как выбираются моменты</legend>
+            <ol>
+              <li><b>Ищу всплеск.</b> Чат пишет в несколько раз больше обычного или звук резко громче обычного — это кандидат.</li>
+              <li><b>Записываю с запасом.</b> Беру 45 секунд до всплеска и 20 после, чтобы было из чего выбрать историю.</li>
+              <li><b>Нейросеть монтирует</b> (если включена). Читает всё, что говорил стример и писал чат, находит законченную историю — завязка, событие, реакция — и сама решает, где клип начинается и заканчивается, ставит оценку от 1 до 10 и пишет название. Длина — сколько нужно истории, в пределах «Самого короткого» и «Самого длинного» клипа.</li>
+              <li><b>Без нейросети</b> оцениваю по правилам: стример говорит, кричит, смеётся — выше; молчит, шумит только игра — ниже; чат смеётся или в шоке — выше. Клип начинается с фразы за 6–20 секунд до пика и идёт, пока стример продолжает говорить о моменте.</li>
+              <li><b>Оставляю лучшие.</b> Слабые моменты не монтирую вообще, остальные раз в N минут сравниваю и оставляю лучшие.</li>
+            </ol>
+            <p class="note">Надпись под вебкой есть всегда: её пишет нейросеть, без неё — берётся яркая фраза стримера, а если он молчал — реакция чата.</p>
+            <p class="presets-title">Быстрая настройка — нажмите и сохраните:</p>
+            <div class="presets">
+              <button type="button" class="ghost preset" data-preset="best"><b>Только лучшее</b><small>1–2 клипа за 15 минут, строгий отбор</small></button>
+              <button type="button" class="ghost preset" data-preset="balance"><b>Баланс</b><small>как по умолчанию</small></button>
+              <button type="button" class="ghost preset" data-preset="many"><b>Побольше клипов</b><small>чаще срабатывает, мягче отбор</small></button>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Монтаж</legend>
+            <label class="row">
+              <span>Раскладка</span>
+              <select data-path="clip.layout">
+                <option value="auto">Вебка сверху, игра снизу</option>
+                <option value="blur">Весь кадр на размытом фоне</option>
+                <option value="image">Картинка вместо вебки, игра снизу</option>
+                <option value="fidget">Только вебка: камера сверху, залипалка снизу</option>
+              </select>
+            </label>
+            <label class="row" data-show-if="clip.layout=fidget">
+              <span>Цвет залипалки<small>шарик прыгает в крутящихся кольцах с дыркой: вылетел — кольцо разлетается. Для стримеров, у которых в кадре только вебка</small></span>
+              <select data-path="clip.fidget" data-default="random">
+                <option value="random">Случайный для каждого клипа</option>
+                <option value="neon">Неон</option>
+                <option value="rainbow">Радуга</option>
+                <option value="candy">Конфета</option>
+                <option value="fire">Огонь</option>
+                <option value="ocean">Океан</option>
+                <option value="pastel">Пастель (светлая)</option>
+              </select>
+            </label>
+            <div class="row image-row" data-show-if="clip.layout=image">
+              <span>Картинка вместо вебки<small>PNG, JPG или WEBP до 8 МБ; любая форма — поместится целиком</small></span>
+              <div class="image-field">
+                <span class="media" hidden></span>
+                <input type="hidden" data-path="clip.image" />
+                <label class="ghost button">Выбрать картинку<input type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
+              </div>
+            </div>
+            <label class="row">
+              <span>Приближение вебки <output data-for="clip.webcamZoom"></output><small>1 — вебка целиком; больше — лицо крупнее, оно всегда в центре</small></span>
+              <input type="range" min="1" max="3" step="0.1" data-path="clip.webcamZoom" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Секунд до момента</span>
+              <input type="number" min="3" max="120" data-path="clip.preRollSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Секунд после момента</span>
+              <input type="number" min="0" max="60" data-path="clip.postRollSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Самый короткий клип, секунд<small>умный монтаж не сделает клип короче</small></span>
+              <input type="number" min="5" max="60" data-path="clip.minSeconds" data-type="number" data-default="10" />
+            </label>
+            <label class="row">
+              <span>Самый длинный клип, секунд<small>пока чат или крик не стихают, клип растёт до этой длины</small></span>
+              <input type="number" min="10" max="180" data-path="clip.maxSeconds" data-type="number" />
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.title" />
+              <span>Надпись сверху <small>жёлтым между вебкой и игрой: короткая яркая фраза стримера</small></span>
+            </label>
+            <label class="row">
+              <span>Одна надпись для всех клипов<small>пусто — программа выбирает фразу сама для каждого клипа</small></span>
+              <input type="text" maxlength="60" data-path="clip.titleText" data-default="" placeholder="например: ЛУЧШЕЕ СО СТРИМА" autocomplete="off" />
+            </label>
+            <label class="row">
+              <span>Стиль надписи</span>
+              <select data-path="clip.titleStyle" data-default="plate">
+                <option value="plate">Плашки: чёрный текст на зелёном и белый на чёрном</option>
+                <option value="duo">Под вебкой: зелёная и белая строки</option>
+                <option value="yellow">На стыке: одна жёлтая строка</option>
+              </select>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.watermark" data-default="true" />
+              <span>Подпись @стримера <small>маленький ник под субтитрами: видно, чей это стрим</small></span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.titleAnimation" data-default="true" />
+              <span>Анимация надписи <small>коротко «выпрыгивает» в начале клипа; без галочки просто стоит на месте</small></span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Что искать</legend>
+            <p class="hint">Что важнее при выборе куска для клипа: 0 — не учитывать, 10 — главное.</p>
+            <label class="row">
+              <span>Смех <output data-for="clip.focus.laugh"></output><small>смех стримера и «ахах», KEKW в чате</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.laugh" data-type="number" data-default="6" />
+            </label>
+            <label class="row">
+              <span>Чат <output data-for="clip.focus.chat"></output><small>чат вдруг пишет намного больше обычного</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.chat" data-type="number" data-default="5" />
+            </label>
+            <label class="row">
+              <span>Крики <output data-for="clip.focus.shouts"></output><small>стример кричит дольше полсекунды</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.shouts" data-type="number" data-default="5" />
+            </label>
+            <label class="row">
+              <span>Восклицания <output data-for="clip.focus.exclamations"></output><small>«нет-нет-нет!», «капец», «да ладно?!»</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.exclamations" data-type="number" data-default="4" />
+            </label>
+            <label class="row">
+              <span>Выстрелы и удары <output data-for="clip.focus.hits"></output><small>резкие громкие звуки в игре</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.hits" data-type="number" data-default="4" />
+            </label>
+            <label class="row">
+              <span>Громкость <output data-for="clip.focus.loudness"></output><small>стрим просто стал громче обычного</small></span>
+              <input type="range" min="0" max="10" step="1" data-path="clip.focus.loudness" data-type="number" data-default="3" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Баннер и умный монтаж</legend>
+            <div class="row image-row">
+              <span>Баннер в начале клипа<small>Картинка или короткое видео, показывается перед каждым клипом</small></span>
+              <div class="image-field">
+                <span class="media" hidden></span>
+                <input type="hidden" data-path="clip.banner" />
+                <label class="ghost button">Выбрать файл<input type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime" hidden /></label>
+                <button type="button" class="ghost danger remove-media" hidden>Убрать баннер</button>
+              </div>
+            </div>
+            <label class="row">
+              <span>Длительность баннера, с</span>
+              <input type="number" min="1" max="10" step="1" data-path="clip.bannerSeconds" data-type="number" />
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.smartCut" />
+              <span>Умный монтаж <small>начинать за несколько секунд до действия, заканчивать, когда реакция стихла, вырезать паузы</small></span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="clip.punchIn" data-default="false" />
+              <span>Наезд камеры на пике <small>на 2 секунды приближает весь кадр в самый яркий момент</small></span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Субтитры</legend>
+            <label class="row check">
+              <input type="checkbox" data-path="subtitles.enabled" />
+              <span>Показывать субтитры</span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="subtitles.highlight" data-default="true" />
+              <span>Подсвечивать слово <small>слово, которое сейчас говорят, голубое и чуть крупнее</small></span>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="subtitles.censor" data-default="false" />
+              <span>Закрывать мат <small>писк вместо мата в звуке, «б****» в субтитрах и надписи</small></span>
+            </label>
+            <label class="row">
+              <span>Распознавание речи<small>крупнее — точнее, но медленнее</small></span>
+              <select data-path="subtitles.model">
+                <option value="base">Быстрое (base)</option>
+                <option value="small">Обычное (small)</option>
+                <option value="medium">Точное, медленнее (medium)</option>
+                <option value="large-v3">Самое точное, очень медленное (large-v3)</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Язык стримов</span>
+              <select data-path="subtitles.language">
+                <option value="ru">Русский</option>
+                <option value="uk">Украинский</option>
+                <option value="en">Английский</option>
+                <option value="auto">Определять сам</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Размер субтитров <output data-for="subtitles.fontSize"></output><small>название момента в 1,3 раза крупнее</small></span>
+              <input type="range" min="30" max="160" step="2" data-path="subtitles.fontSize" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Шрифт<small>файл шрифта кладётся в папку clipper/fonts</small></span>
+              <input type="text" data-path="subtitles.font" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Поиск моментов</legend>
+            <label class="row">
+              <span>Пауза между клипами, секунд<small>чтобы не резать один момент несколько раз</small></span>
+              <input type="number" min="10" max="3600" data-path="detector.cooldownSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Всплеск должен длиться, секунд<small>больше — только настоящие моменты, короткие выкрики не режутся; 0 — любой всплеск</small></span>
+              <input type="number" min="0" max="30" data-path="detector.sustainSeconds" data-type="number" />
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="detector.chat.enabled" />
+              <span>По всплеску чата <small>только Twitch</small></span>
+            </label>
+            <label class="row">
+              <span>Минимум сообщений за окно<small>нижняя граница для тихих чатов; главное — «во сколько раз больше обычного». 6 подходит и для 200 зрителей, и для 20 000</small></span>
+              <input type="number" min="1" max="1000" data-path="detector.chat.minMessages" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Во сколько раз больше обычного<small>программа сама запоминает, сколько обычно пишет чат этого стримера, и ждёт всплеска во столько раз</small></span>
+              <input type="number" min="1.2" max="20" step="0.1" data-path="detector.chat.multiplier" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Окно, секунд</span>
+              <input type="number" min="3" max="60" data-path="detector.chat.windowSeconds" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Слова-реакции<small>такие сообщения считаются вдвойне; через запятую</small></span>
+              <textarea rows="2" data-path="detector.chat.keywords" data-type="list"></textarea>
+            </label>
+            <label class="row check">
+              <input type="checkbox" data-path="detector.audio.enabled" />
+              <span>По резкой громкости <small>крик, смех, взрыв — любая площадка</small></span>
+            </label>
+            <label class="row">
+              <span>Насколько громче обычного, дБ <output data-for="detector.audio.thresholdDb"></output><small>меньше — чаще клипы</small></span>
+              <input type="range" min="3" max="30" step="1" data-path="detector.audio.thresholdDb" data-type="number" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Отбор моментов</legend>
+            <label class="row check">
+              <input type="checkbox" data-path="select.enabled" data-default="true" />
+              <span>Оставлять только лучшие <small>каждый момент получает оценку от 0 до 10; программа сравнивает найденные моменты и оставляет лучшие</small></span>
+            </label>
+            <label class="row">
+              <span>Сравнивать каждые, минут</span>
+              <input type="number" min="2" max="60" data-path="select.roundMinutes" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Оставлять за раз, клипов</span>
+              <input type="number" min="1" max="10" data-path="select.bestPerRound" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Минимальная оценка<small>моменты ниже не монтируются вообще</small></span>
+              <input type="number" min="0" max="10" step="0.5" data-path="select.minScore" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Публиковать самому от оценки<small>клипы ниже ждут в списке, опубликуйте их кнопкой, если нравятся</small></span>
+              <input type="number" min="0" max="10" step="0.5" data-path="select.publishScore" data-type="number" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Нейросеть</legend>
+            <label class="row check">
+              <input type="checkbox" data-path="ai.enabled" data-default="false" />
+              <span>Нейросеть: вкл <small>сама монтирует момент: выбирает начало и конец, ставит оценку и пишет название. Включается только когда нашёлся момент и через 5 минут простоя освобождает видеокарту</small></span>
+            </label>
+            <label class="row">
+              <span>Движок</span>
+              <select data-path="ai.engine" data-default="builtin">
+                <option value="builtin">Встроенный (рекомендуется): ничего ставить не нужно</option>
+                <option value="lmstudio">LM Studio с включённым сервером</option>
+              </select>
+            </label>
+            <label class="row" data-show-if="ai.engine=lmstudio">
+              <span>Адрес сервера<small>в LM Studio: вкладка Model Server (или Developer), переключатель сервера</small></span>
+              <input type="text" data-path="ai.url" autocomplete="off" />
+            </label>
+            <label class="row">
+              <span>Модель<small>встроенный движок берёт модель, уже скачанную в LM Studio, а если её нет — скачает Qwen2.5 7B сам (4,7 ГБ)</small></span>
+              <input type="text" data-path="ai.model" autocomplete="off" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Запись</legend>
+            <label class="row">
+              <span>Качество<small>применится при следующем подключении к стриму</small></span>
+              <select data-path="quality">
+                <option value="best[height<=1080]/best">1080p</option>
+                <option value="best[height<=720]/best">720p — для слабого компьютера</option>
+                <option value="best[height<=480]/best">480p</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Сколько минут стрима держать в памяти</span>
+              <input type="number" min="2" max="60" data-path="bufferMinutes" data-type="number" />
+            </label>
+          </fieldset>
+
+          <fieldset id="youtube">
+            <legend>Публикация в YouTube Shorts</legend>
+            <div class="yt-connected" hidden>
+              <p class="ok">YouTube подключён.</p>
+              <button type="button" id="yt-disconnect" class="ghost">Отключить</button>
+            </div>
+            <div class="yt-connect" hidden>
+              <p class="hint">
+                Один раз: в <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud Console</a> создайте проект, включите
+                <b>YouTube Data API v3</b>, затем в <b>Credentials</b> создайте <b>OAuth client ID</b> типа <b>Desktop app</b> и вставьте его сюда.
+              </p>
+              <label class="row"><span>Client ID</span><input type="text" id="yt-client-id" autocomplete="off" /></label>
+              <label class="row"><span>Client Secret</span><input type="password" id="yt-client-secret" autocomplete="off" /></label>
+              <button type="button" id="yt-connect" class="primary">Подключить YouTube</button>
+            </div>
+            <label class="row check">
+              <input type="checkbox" data-path="publish.youtube.enabled" />
+              <span>Публиковать клипы автоматически</span>
+            </label>
+            <label class="row">
+              <span>Доступ к видео</span>
+              <select data-path="publish.youtube.privacy">
+                <option value="private">Приватные — сначала посмотреть самому</option>
+                <option value="unlisted">По ссылке</option>
+                <option value="public">Открытые</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Не больше видео в час</span>
+              <input type="number" min="1" max="50" data-path="publish.youtube.maxPerHour" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Заголовок<small>{title} — название момента, {channel} — стример</small></span>
+              <input type="text" data-path="publish.youtube.title" />
+            </label>
+            <label class="row">
+              <span>Описание<small>{url} — ссылка на стрим</small></span>
+              <textarea rows="3" data-path="publish.youtube.description"></textarea>
+            </label>
+            <label class="row">
+              <span>Теги<small>через запятую</small></span>
+              <input type="text" data-path="publish.youtube.tags" data-type="list" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Публикация в TikTok</legend>
+            <div class="tt-connected" hidden>
+              <p class="ok">TikTok подключён.</p>
+              <button type="button" id="tt-disconnect" class="ghost">Отключить</button>
+            </div>
+            <div class="tt-connect" hidden>
+              <p class="hint">
+                Один раз: на <a href="https://developers.tiktok.com/apps" target="_blank" rel="noreferrer">developers.tiktok.com</a> создайте приложение,
+                добавьте <b>Login Kit</b> (платформа Desktop) и <b>Content Posting API</b> с включённым <b>Direct Post</b>, в Redirect URI впишите
+                <code>http://127.0.0.1:4545/oauth/callback</code>, затем вставьте сюда Client Key и Client Secret.
+                Пока TikTok не проверит приложение, видео публикуются только как «Только я».
+              </p>
+              <label class="row"><span>Client Key</span><input type="text" id="tt-client-key" autocomplete="off" /></label>
+              <label class="row"><span>Client Secret</span><input type="password" id="tt-client-secret" autocomplete="off" /></label>
+              <button type="button" id="tt-connect" class="primary">Подключить TikTok</button>
+            </div>
+            <label class="row check">
+              <input type="checkbox" data-path="publish.tiktok.enabled" />
+              <span>Публиковать клипы автоматически</span>
+            </label>
+            <label class="row">
+              <span>Кто видит видео</span>
+              <select data-path="publish.tiktok.privacy">
+                <option value="SELF_ONLY">Только я — сначала посмотреть самому</option>
+                <option value="MUTUAL_FOLLOW_FRIENDS">Друзья</option>
+                <option value="FOLLOWER_OF_CREATOR">Подписчики</option>
+                <option value="PUBLIC_TO_EVERYONE">Все</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>Не больше видео в час</span>
+              <input type="number" min="1" max="20" data-path="publish.tiktok.maxPerHour" data-type="number" />
+            </label>
+            <label class="row">
+              <span>Подпись<small>{title} — название момента, {channel} — стример, {url} — ссылка на стрим</small></span>
+              <input type="text" data-path="publish.tiktok.title" />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Telegram</legend>
+            <label class="row">
+              <span>Ссылка на Telegram<small>Кнопка в шапке откроет её в новой вкладке. Подходит https://t.me/имя, t.me/имя или @имя — всё остальное не сохранится</small></span>
+              <input type="text" data-path="telegram" placeholder="https://t.me/ваш_канал" autocomplete="off" />
+            </label>
+          </fieldset>
+
+          <div class="save-bar">
+            <span id="dirty" hidden>Есть несохранённые изменения</span>
+            <button type="button" id="reset" class="ghost">Отменить</button>
+            <button class="primary">Сохранить</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="tab-log" class="tab" hidden>
+        <ol id="log" class="log"></ol>
+      </section>
+    </main>
+
+    <dialog id="channel-dialog" class="channel-dialog">
+      <form id="channel-form" class="settings">
+        <header>
+          <h2 id="channel-dialog-title"></h2>
+          <p>Отметьте «своё», чтобы задать значение только для этого стримера. Без отметки берётся из общих настроек.</p>
+        </header>
+        <div id="channel-fields"></div>
+        <div class="save-bar">
+          <button type="button" id="channel-reset" class="ghost">Всё как в общих</button>
+          <button type="button" id="channel-cancel" class="ghost">Закрыть</button>
+          <button class="primary">Сохранить</button>
+        </div>
+      </form>
+      <div id="dialog-toasts" class="toasts" aria-live="polite"></div>
+    </dialog>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <script src="panel.js" type="module"></script>
+    <script src="theme.js" type="module"></script>
+  </body>
+</html>

@@ -1,0 +1,67 @@
+{
+  "version": 3,
+  "channels": [{"url": "https://www.twitch.tv/lofigirl"}],
+  "quality": "best[height<=1080]/best",
+  "bufferMinutes": 10,
+  "clip": {
+    "preRollSeconds": 45,
+    "postRollSeconds": 20,
+    "maxSeconds": 60,
+    "layout": "auto",
+    "title": true,
+    "webcamZoom": 1.4
+  },
+  "subtitles": {
+    "enabled": true,
+    "model": "small",
+    "language": "ru",
+    "font": "Russo One",
+    "fontSize": 78
+  },
+  "detector": {
+    "cooldownSeconds": 90,
+    "sustainSeconds": 4,
+    "chat": {
+      "enabled": true,
+      "windowSeconds": 10,
+      "minMessages": 6,
+      "multiplier": 3,
+      "keywords": [
+        "kekw",
+        "lul",
+        "omegalul",
+        "icant",
+        "pog",
+        "clip",
+        "xd",
+        "😂",
+        "🤣",
+        "ахах",
+        "хаха",
+        "хах",
+        "ору",
+        "лол",
+        "кек",
+        "жесть",
+        "клип"
+      ]
+    },
+    "audio": {"enabled": true, "thresholdDb": 10}
+  },
+  "publish": {
+    "youtube": {
+      "enabled": false,
+      "privacy": "private",
+      "maxPerHour": 4,
+      "title": "{title} #shorts",
+      "description": "Стрим: {url}\n{channel}",
+      "tags": ["shorts", "stream"]
+    },
+    "tiktok": {
+      "enabled": false,
+      "privacy": "SELF_ONLY",
+      "maxPerHour": 4,
+      "title": "{title} #стрим #{channel}"
+    }
+  }
+}
