@@ -86,6 +86,49 @@ export function pickBest<T extends Candidate>(candidates: T[], best: number, min
 
 export type AiEdit = { startMs: number; endMs: number; score: number; title: string | null; why: string };
 
+// The first JSON object in a reply that parses, whatever text surrounds it
+// (a fence, a polite closing with braces of its own).
+function jsonObject(text: string): Record<string, unknown> | null {
+  for (let from = text.indexOf("{"); from >= 0; from = text.indexOf("{", from + 1)) {
+    let depth = 0;
+    let quoted = false;
+    for (let i = from; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === "\\") i++;
+        else if (c === '"') quoted = false;
+      } else if (c === '"') quoted = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        const candidate = text.slice(from, i + 1);
+        // A bare comma decimal ("score": 8,5) is not JSON; read it as 8.5.
+        for (const source of [candidate, candidate.replace(/(:\s*)(\d+),(\d+)(?=\s*[,}])/g, "$1$2.$3")]) {
+          try {
+            const value: unknown = JSON.parse(source);
+            if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+          } catch {
+            // Braces of ordinary text: look at the next one.
+          }
+        }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+// A number as a model writes it: 8.5, "8,5", and with `ratio` also "8/10".
+function toNumber(value: unknown, ratio = false): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(?:\/\s*(\d+(?:[.,]\d+)?))?\s*$/.exec(value);
+  if (!m || (m[2] && !ratio)) return null;
+  const a = Number(m[1].replace(",", "."));
+  if (!m[2]) return a;
+  const b = Number(m[2].replace(",", "."));
+  return b > 0 ? (a / b) * 10 : null;
+}
+
 // The model as the editor: reads everything said and written in the recorded
 // window and decides where the story starts and ends, how good it is and what
 // to call it. Null when it is off, failed or answered nonsense.
@@ -143,14 +186,23 @@ export async function aiEdit(opts: {
       ],
       { temperature: 0.3, timeoutMs: 240_000, log: opts.log },
     );
-    const json = answer?.match(/\{[\s\S]*\}/)?.[0];
-    if (!json) throw new Error("непонятный ответ");
-    const p = JSON.parse(json) as { start?: unknown; end?: unknown; score?: unknown; title?: unknown; why?: unknown };
-    const score = Number(p.score);
-    let startMs = Number(p.start) * 1000;
-    let endMs = Number(p.end) * 1000;
-    if (!Number.isFinite(score)) throw new Error("нет оценки в ответе");
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) throw new Error("нет границ клипа в ответе");
+    const p = (answer && jsonObject(answer)) || null;
+    if (!p) throw new Error("непонятный ответ");
+    const score = toNumber(p.score, true);
+    let start = toNumber(p.start);
+    let end = toNumber(p.end);
+    if (score === null) throw new Error("нет оценки в ответе");
+    if (start === null || end === null || start === end) throw new Error("нет границ клипа в ответе");
+    // Seconds are asked for; a number that only makes sense as milliseconds is read as such.
+    const limit = opts.windowMs / 1000 + 15;
+    if (Math.max(start, end) > limit && Math.max(start, end) >= 1000 && Math.max(start, end) / 1000 <= limit) {
+      start /= 1000;
+      end /= 1000;
+    }
+    if (start > end) [start, end] = [end, start];
+    if (start < 0 || start * 1000 >= opts.windowMs) throw new Error("границы клипа вне записи");
+    let startMs = start * 1000;
+    let endMs = end * 1000;
     // Snapped to whole phrases, inside the recording, within the length limits.
     const inside = phrases.find((s) => s.startMs <= startMs && s.endMs > startMs);
     const next = phrases.find((s) => s.startMs > startMs && s.startMs - startMs < 2000);
@@ -160,11 +212,21 @@ export async function aiEdit(opts: {
     if (atEnd) endMs = atEnd.endMs + 300;
     startMs = clamp(startMs, 0, opts.windowMs);
     endMs = clamp(endMs, startMs, opts.windowMs);
+    const minMs = Math.min(opts.minSeconds, opts.maxSeconds) * 1000;
     if (endMs - startMs > opts.maxSeconds * 1000) endMs = startMs + opts.maxSeconds * 1000;
-    if (endMs - startMs < opts.minSeconds * 1000) {
-      const missing = opts.minSeconds * 1000 - (endMs - startMs);
-      startMs = Math.max(0, startMs - missing / 2);
-      endMs = Math.min(opts.windowMs, startMs + opts.minSeconds * 1000);
+    if (endMs - startMs < minMs) {
+      // More on both sides; what the recording's end or start can't give goes to the other side.
+      const missing = minMs - (endMs - startMs);
+      startMs -= missing / 2;
+      endMs += missing / 2;
+      if (endMs > opts.windowMs) {
+        startMs -= endMs - opts.windowMs;
+        endMs = opts.windowMs;
+      }
+      if (startMs < 0) {
+        endMs = Math.min(opts.windowMs, endMs - startMs);
+        startMs = 0;
+      }
     }
     const title = typeof p.title === "string" && p.title.trim() ? fit(p.title.replace(/["«»#*]/g, "").trim(), 34) : null;
     return { startMs, endMs, score: clamp(score, 0, 10), title, why: typeof p.why === "string" ? p.why.slice(0, 100) : "" };

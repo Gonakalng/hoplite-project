@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import * as ort from "onnxruntime-node";
 import { run } from "./tools.ts";
@@ -12,7 +13,14 @@ const H = 480;
 export type Box = { x: number; y: number; w: number; h: number; score: number };
 
 let session: Promise<ort.InferenceSession> | null = null;
-const getSession = () => (session ??= ort.InferenceSession.create(MODEL, { logSeverityLevel: 3 }));
+// A failed load is not kept: the next clip tries again.
+const getSession = () => {
+  const created = (session ??= ort.InferenceSession.create(MODEL, { logSeverityLevel: 3 }));
+  created.catch(() => {
+    if (session === created) session = null;
+  });
+  return created;
+};
 
 const iou = (a: Box, b: Box) => {
   const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
@@ -103,14 +111,16 @@ export async function facesInClip(opts: {
     opts.ffmpeg,
     [
       "-hide_banner",
-      "-ss", opts.offset.toFixed(2),
-      "-t", opts.duration.toFixed(2),
       "-i", opts.input,
-      "-vf", `fps=${(count / opts.duration).toFixed(4)},scale=${FW}:-2`,
+      // Cut in the filter, not with -ss: after an input seek the video starts
+      // at a later keyframe than the requested time (as in cutter.ts).
+      "-vf",
+      `trim=start=${opts.offset.toFixed(3)}:duration=${opts.duration.toFixed(3)},setpts=PTS-${opts.offset.toFixed(3)}/TB,` +
+        `fps=${(count / opts.duration).toFixed(4)},scale=${FW}:-2`,
       "-frames:v", String(count),
       "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
     ],
-    { cwd: opts.cwd },
+    { cwd: opts.cwd, timeoutMs: 3 * 60_000 },
   );
   const size = /Video: .*?(\d{2,5})x(\d{2,5})/.exec(stderr);
   if (!size) throw new Error("не удалось узнать размер кадра");
@@ -273,7 +283,9 @@ export function mergeRects(byMotion: WebcamRect | null, byEdges: WebcamRect | nu
 // the picture change (the game) and which don't (the webcam's room).
 export type Motion = { frames: Uint8Array[]; width: number; height: number };
 
-export async function motionMap(ffmpeg: string, files: string[], width = 1280, samples = 16): Promise<Motion | null> {
+export async function motionMap(ffmpeg: string, allFiles: string[], width = 1280, samples = 16): Promise<Motion | null> {
+  // The recorder prunes old segments, possibly while a clip waits its turn.
+  const files = allFiles.filter((f) => existsSync(f));
   if (files.length < 4) return null;
   const count = Math.min(samples, files.length);
   const picked = Array.from({ length: count }, (_, i) => files[Math.floor((i * (files.length - 1)) / Math.max(1, count - 1))]);
@@ -283,7 +295,7 @@ export async function motionMap(ffmpeg: string, files: string[], width = 1280, s
     const { stdout, code } = await run(
       ffmpeg,
       ["-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-vf", `scale=${width}:-2`, "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
-      { allowFailure: true },
+      { allowFailure: true, timeoutMs: 60_000 },
     );
     if (code !== 0 || stdout.length === 0 || stdout.length % width !== 0) continue;
     height = stdout.length / width;
