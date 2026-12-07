@@ -6,10 +6,11 @@ export type ViewerClip = { id: string; title: string; at: number };
 // A stretch of the stream viewers clipped, in the recording's wall clock.
 export type ViewerMoment = { at: number; title: string };
 
-// Twitch keeps the half minute before the button was pressed, and viewers
-// press it a few seconds after what they liked, so the moment is about this
-// long before the clip's time.
-const LEAD_MS = 12_000;
+// Where the moment is in the recording, counted back from the button press.
+// Measured on live channels: the viewer's clip ended anywhere from 10 s
+// before to 8 s after the press by the recording's clock (it runs a few
+// seconds behind what viewers see), and what they liked is near its end.
+const LEAD_MS = 8_000;
 // Viewers who pressed the button this close together clipped the same moment.
 const SAME_MOMENT_MS = 30_000;
 // Older clips are of no use: the recording of their moment is long gone.
@@ -35,7 +36,8 @@ export function parseViewerClips(output: string): ViewerClip[] {
 // The clips viewers made of a channel over the last day, most watched first.
 // No Twitch key is needed: yt-dlp reads the same list as the channel's clips
 // page. That is not an official interface, so it can break until yt-dlp is
-// updated; the caller carries on without it.
+// updated; the caller carries on without it. Twitch refreshes the list about
+// every ten minutes, so a clip shows up that long after it was made at worst.
 export async function listViewerClips(ytDlp: string, login: string): Promise<ViewerClip[]> {
   const { stdout } = await run(
     ytDlp,
