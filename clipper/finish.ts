@@ -12,9 +12,24 @@ import { run } from "./tools.ts";
 
 const isVideo = (file: string) => /\.(mp4|webm|mov)$/i.test(file);
 
+// Nothing here may run forever: a hung ffmpeg would keep a channel on "making a clip".
+export const PROBE_MS = 60_000;
+export const ENCODE_MS = 10 * 60_000;
+
+// Whether ffmpeg can read a frame from the file. Asked once before a picture
+// is looped: `-loop 1` on a damaged file never ends.
+export async function decodes(ffmpeg: string, file: string) {
+  const { code } = await run(
+    ffmpeg,
+    ["-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-f", "null", "-"],
+    { allowFailure: true, timeoutMs: 20_000 },
+  );
+  return code === 0;
+}
+
 // Duration and whether there is sound, from ffmpeg's description of a file.
-export async function probe(ffmpeg: string, file: string) {
-  const { stderr } = await run(ffmpeg, ["-hide_banner", "-i", file], { allowFailure: true });
+export async function probe(ffmpeg: string, file: string, cwd?: string) {
+  const { stderr } = await run(ffmpeg, ["-hide_banner", "-i", file], { cwd, allowFailure: true, timeoutMs: PROBE_MS });
   const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr);
   return {
     seconds: m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN,
@@ -58,7 +73,7 @@ export async function finishClip(opts: {
   const dir = path.dirname(opts.out);
   const base = path.join(dir, `.${path.basename(opts.out, ".mp4")}`);
   const encode = (args: string[], file: string) =>
-    run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...args, ...ENCODE, file]);
+    run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...args, ...ENCODE, file], { timeoutMs: ENCODE_MS });
 
   const info = await probe(ffmpeg, opts.body);
   const bodyLen = Number.isFinite(info.seconds) ? info.seconds : opts.keep.at(-1)![1] / 1000;
@@ -132,8 +147,11 @@ export async function finishClip(opts: {
     await run(
       ffmpeg,
       ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", path.basename(list), "-c", "copy", "-movflags", "+faststart", path.basename(opts.out)],
-      { cwd: dir },
+      { cwd: dir, timeoutMs: ENCODE_MS },
     );
+  } catch (error) {
+    rmSync(opts.out, { force: true });
+    throw error;
   } finally {
     for (const p of parts) rmSync(p, { force: true });
   }
