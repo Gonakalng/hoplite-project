@@ -29,16 +29,44 @@ export type EditPlan = {
   reasons: string[];
 };
 
+// \b and \w are ASCII-only: words are bounded with lookarounds instead.
+const BEGIN = "(?<![\\p{L}\\p{N}])";
+const END = "(?![\\p{L}\\p{N}])";
+// Whole words only.
+const words = (...alts: string[]) => `${BEGIN}(?:${alts.join("|")})${END}`;
+// The start of a word: "красав" is "красавчик", "красавец".
+const stems = (...alts: string[]) => `${BEGIN}(?:${alts.join("|")})`;
+const moodRe = (...parts: string[]) => new RegExp(parts.join("|"), "iu");
+
 export const MOODS: Record<Mood, RegExp> = {
-  laugh: /(ах){2,}|(ха){2,}|хах|аха|ору|смешн|кек|lol|lul|kekw|xd|😂|🤣/i,
-  hype: /pog|вау|wow|имба|клатч|clutch|красав|легенд|\bgg\b|(^|\s)гг(\s|$)|сильн|топ|ez|изи|🔥|💪/i,
-  fail: /(^|\s)f(\s|$)|rip|рип|кринж|cringe|позор|провал|ауч|sadge|pepehands|💀|😭/i,
-  shock: /\?{2,}|wtf|омг|omg|o_o|чт[оё]\s*$|капец|жесть|офиг|обалд|😱|monka/i,
+  laugh: moodRe(
+    // A run of "ха", "ах", "пх" with at least two "х", or hyphenated: "ха-ха".
+    words("(?=[пахы]*х[пахы]*х)[пахы]{3,}", "(?:ха|ах)(?:-(?:ха|ах))+", "(?:ah|ha){2,}", "ору+", "кек[вw]?", "l[ou]l[sz]?", "lul", "kekw", "x+d+"),
+    stems("смешн"),
+    "😂|🤣",
+  ),
+  hype: moodRe(
+    words("pog(?:g+ers?|champ|u)?", "вау+", "wow+", "имба", "g{2,}(?:wp)?", "г{2,}(?:вп)?", "топ+", "e+z+", "из+и+"),
+    stems("клатч", "clutch", "красав", "легенд", "сильн", "топов", "топчик"),
+    "🔥|💪",
+  ),
+  fail: moodRe(words("f", "rip+", "рип+", "ау+ч+", "sadge", "pepehands"), stems("кринж", "cringe", "позор", "провал"), "💀|😭"),
+  shock: moodRe(
+    "\\?{2,}",
+    "o_o",
+    words("wtf+", "омг+", "omg+"),
+    // "что" only as the last word of the line, alone it is a question.
+    `${BEGIN}чт[оё]+(?=[?!]*\\s*$)`,
+    stems("капец", "жесть", "офиг", "обалд", "monka"),
+    "😱",
+  ),
 };
-export const LAUGH_WORD = /^(а?х[аы]){2,}|^ахах|^хах|^хи-?хи|^хе-?хе|^пф+/i;
-export const LAUGH_SOUND = /смех|сме[её]т|хохо|хихи|laugh/i;
-const SHOUT_SOUND = /крик|крич|ор[её]т|визг|scream|shout/i;
-const HIT_SOUND = /выстрел|стрельб|взрыв|удар|бах|бум|gunshot|explosion|shot/i;
+export const LAUGH_WORD = moodRe(
+  "^(?:(?=[пахы-]*х[пахы-]*х)[пахы-]{3,}|(?:хи-?){2,}|(?:хе-?){2,}|пф+)$",
+);
+export const LAUGH_SOUND = moodRe(stems("смех", "смеёт", "смеет", "смеют", "смеял", "смеясь", "хохо", "хихи", "laugh"));
+const SHOUT_SOUND = moodRe(stems("крик", "крич", "ор[её]т", "визг", "scream", "shout"));
+const HIT_SOUND = moodRe(stems("выстрел", "стрельб", "взрыв", "удар", "gunshot", "explosion", "shot"), words("бах", "бум"));
 
 // Words that carry emotion in a streamer's line.
 export const EXCITED =
