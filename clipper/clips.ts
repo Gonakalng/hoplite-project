@@ -22,6 +22,9 @@ export type ClipRecord = {
   publishError?: string;
   tiktokId?: string;
   tiktokError?: string;
+  // Automatic uploads still queued or running; set again at the next start
+  // if the program closed before they finished.
+  pending?: ("youtube" | "tiktok")[];
 };
 
 // The list of made clips, kept in clips.json next to the videos.
