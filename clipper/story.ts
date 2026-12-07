@@ -29,16 +29,44 @@ export type EditPlan = {
   reasons: string[];
 };
 
+// \b and \w are ASCII-only: words are bounded with lookarounds instead.
+const BEGIN = "(?<![\\p{L}\\p{N}])";
+const END = "(?![\\p{L}\\p{N}])";
+// Whole words only.
+const words = (...alts: string[]) => `${BEGIN}(?:${alts.join("|")})${END}`;
+// The start of a word: "красав" is "красавчик", "красавец".
+const stems = (...alts: string[]) => `${BEGIN}(?:${alts.join("|")})`;
+const moodRe = (...parts: string[]) => new RegExp(parts.join("|"), "iu");
+
 export const MOODS: Record<Mood, RegExp> = {
-  laugh: /(ах){2,}|(ха){2,}|хах|аха|ору|смешн|кек|lol|lul|kekw|xd|😂|🤣/i,
-  hype: /pog|вау|wow|имба|клатч|clutch|красав|легенд|\bgg\b|(^|\s)гг(\s|$)|сильн|топ|ez|изи|🔥|💪/i,
-  fail: /(^|\s)f(\s|$)|rip|рип|кринж|cringe|позор|провал|ауч|sadge|pepehands|💀|😭/i,
-  shock: /\?{2,}|wtf|омг|omg|o_o|чт[оё]\s*$|капец|жесть|офиг|обалд|😱|monka/i,
+  laugh: moodRe(
+    // A run of "ха", "ах", "пх" with at least two "х", or hyphenated: "ха-ха".
+    words("(?=[пахы]*х[пахы]*х)[пахы]{3,}", "(?:ха|ах)(?:-(?:ха|ах))+", "(?:ah|ha){2,}", "ору+", "кек[вw]?", "l[ou]l[sz]?", "(?:omega)?lulw?", "kekw", "x+d+"),
+    stems("смешн"),
+    "😂|🤣",
+  ),
+  hype: moodRe(
+    words("pog(?:g+ers?|champ|u)?", "вау+", "wow+", "имба", "g{2,}(?:wp)?", "г{2,}(?:вп)?", "топ+", "e+z+", "из+и+"),
+    stems("клатч", "clutch", "красав", "легенд", "сильн", "топов", "топчик"),
+    "🔥|💪",
+  ),
+  fail: moodRe(words("f", "rip+", "рип+", "ау+ч+", "sadge", "pepehands"), stems("кринж", "cringe", "позор", "провал"), "💀|😭"),
+  shock: moodRe(
+    "\\?{2,}",
+    "o_o",
+    words("wtf+", "омг+", "omg+"),
+    // "что" only as the last word of the line, alone it is a question.
+    `${BEGIN}чт[оё]+(?=[?!]*\\s*$)`,
+    stems("капец", "жесть", "офиг", "обалд", "monka"),
+    "😱",
+  ),
 };
-export const LAUGH_WORD = /^(а?х[аы]){2,}|^ахах|^хах|^хи-?хи|^хе-?хе|^пф+/i;
-export const LAUGH_SOUND = /смех|сме[её]т|хохо|хихи|laugh/i;
-const SHOUT_SOUND = /крик|крич|ор[её]т|визг|scream|shout/i;
-const HIT_SOUND = /выстрел|стрельб|взрыв|удар|бах|бум|gunshot|explosion|shot/i;
+export const LAUGH_WORD = moodRe(
+  "^(?:(?=[пахы-]*х[пахы-]*х)[пахы-]{3,}|(?:хи-?){2,}|(?:хе-?){2,}|пф+)$",
+);
+export const LAUGH_SOUND = moodRe(stems("смех", "смеёт", "смеет", "смеют", "смеял", "смеясь", "хохо", "хихи", "laugh"));
+const SHOUT_SOUND = moodRe(stems("крик", "крич", "ор[её]т", "визг", "scream", "shout"));
+const HIT_SOUND = moodRe(stems("выстрел", "стрельб", "взрыв", "удар", "gunshot", "explosion", "shot"), words("бах", "бум"));
 
 // Words that carry emotion in a streamer's line.
 export const EXCITED =
@@ -243,9 +271,19 @@ export function planEdit(
     .sort((a, b) => b.v - a.v)
     .map((r) => KIND_NAMES[r.k]);
 
-  if (!opts.smart && !opts.bounds) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score, reasons };
+  // The peak is always followed by `after` ms of reaction inside the maximum
+  // length; the setup before it gets the rest.
+  const maxMs = Math.max(5, opts.maxSeconds) * 1000;
+  const after = Math.min(8_000, Math.max(3_000, maxMs * 0.3));
+  const room = Math.max(maxMs - after, maxMs / 2);
 
-  const minMs = Math.max(5, opts.minSeconds ?? 10) * 1000;
+  if (!opts.smart && !opts.bounds) {
+    if (windowMs <= maxMs) return { startMs: 0, endMs: windowMs, peakMs, keep: [[0, windowMs]], mood, score, reasons };
+    const from = Math.min(Math.max(0, peakMs - room), windowMs - maxMs);
+    return { startMs: from, endMs: from + maxMs, peakMs, keep: [[from, from + maxMs]], mood, score, reasons };
+  }
+
+  const minMs = Math.min(maxMs, Math.max(5, opts.minSeconds ?? 10) * 1000);
   const phrases = sentences(captions);
   let startMs: number;
   let endMs: number;
@@ -256,15 +294,18 @@ export function planEdit(
   } else {
     // Start: where the story begins. The first phrase after a pause 6-20 s
     // before the peak, closest to 10 s: a viewer who didn't watch the stream
-    // needs the setup to get the payoff.
-    const target = peakMs - 10_000;
+    // needs the setup to get the payoff. With a short maximum length the setup
+    // shrinks so that the peak and its reaction still fit.
+    const lowest = Math.max(0, peakMs - room);
+    const reach = Math.min(20_000, room - 200);
+    const target = peakMs - Math.min(10_000, room);
     const starts = phrases
-      .filter((s, i) => s.startMs >= peakMs - 20_000 && s.startMs <= peakMs - 6_000 && (i === 0 || s.startMs - phrases[i - 1].endMs > 700))
+      .filter((s, i) => s.startMs >= peakMs - reach && s.startMs <= peakMs - Math.min(6_000, reach) && (i === 0 || s.startMs - phrases[i - 1].endMs > 700))
       .map((s) => s.startMs);
     startMs = starts.length ? starts.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a)) - 200 : target;
     const cutWord = captions.find((w) => w.startMs <= startMs && w.endMs >= startMs);
-    if (cutWord) startMs = cutWord.startMs - 200;
-    startMs = Math.max(0, startMs);
+    if (cutWord) startMs = cutWord.startMs - 200 >= lowest ? cutWord.startMs - 200 : cutWord.endMs + 50;
+    startMs = Math.max(lowest, startMs);
 
     // End: once the reaction has calmed down, after the line being said,
     // and on while the streamer keeps talking about it.
@@ -280,7 +321,7 @@ export function planEdit(
       if (s.startMs < endMs + 700 && s.endMs > endMs && s.endMs - calm < 10_000) endMs = s.endMs + 300;
     }
   }
-  endMs = Math.min(windowMs, endMs, startMs + opts.maxSeconds * 1000);
+  endMs = Math.min(windowMs, endMs, startMs + maxMs);
   // Too short to make sense of: more setup first, then more after.
   if (endMs - startMs < minMs) {
     startMs = Math.max(0, Math.min(startMs, endMs - minMs));
@@ -290,8 +331,7 @@ export function planEdit(
   // Dead air: over 1.2 s with nobody talking and nothing happening, never
   // right around the peak. Cutting it gives the quick jump cuts of clip
   // channels.
-  const keep: [number, number][] = [];
-  let from = startMs;
+  const gaps: [number, number][] = [];
   if (captions.length) {
     const words = captions.filter((w) => w.endMs > startMs && w.startMs < endMs);
     const marks = [startMs, ...words.flatMap((w) => [w.startMs, w.endMs]), endMs].sort((a, b) => a - b);
@@ -309,12 +349,32 @@ export function planEdit(
         if (chatCount[s] > chatUsual * 1.5 || loud[s] > loudUsual + 4 || parts.hits[s] > 0 || parts.laugh[s] > 0) quiet = false;
       }
       if (!quiet) continue;
-      keep.push([from, a + 150]);
-      from = b - 150;
+      gaps.push([a, b]);
     }
   }
-  keep.push([from, endMs]);
-  return { startMs, endMs, peakMs, keep: keep.filter(([a, b]) => b - a > 300), mood, score, reasons };
+  const hasWord = (a: number, b: number) => captions.some((w) => w.endMs > a && w.startMs < b);
+  const pieces = (cuts: [number, number][]) => {
+    const out: [number, number][] = [];
+    let from = startMs;
+    for (const [a, b] of [...cuts].sort((x, y) => x[0] - y[0])) {
+      out.push([from, a + 150]);
+      from = b - 150;
+    }
+    out.push([from, endMs]);
+    // A short scrap of nothing is dropped, a piece with a spoken word never.
+    const kept = out.filter(([a, b]) => b - a > 300 || hasWord(a, b));
+    return kept.length ? kept : [[startMs, endMs] as [number, number]];
+  };
+  const total = (list: [number, number][]) => list.reduce((sum, [a, b]) => sum + b - a, 0);
+  // The longest pauses go first; one that would leave less than the minimum
+  // length is cut only as far as that allows.
+  let cuts: [number, number][] = [];
+  for (const [a, b] of [...gaps].sort((x, y) => y[1] - y[0] - (x[1] - x[0]))) {
+    const short = minMs - total(pieces([...cuts, [a, b]]));
+    const gap: [number, number] = [a, short > 0 ? b - short : b];
+    if (gap[1] - gap[0] >= 1200 && total(pieces([...cuts, gap])) >= minMs) cuts = [...cuts, gap];
+  }
+  return { startMs, endMs, peakMs, keep: pieces(cuts), mood, score, reasons };
 }
 
 // Where `ms` of the original lands once the gaps are cut out.
@@ -426,7 +486,15 @@ const MOOD_TITLES: Record<Mood | "none", string> = {
 
 // Swear words, for "Закрывать мат": matched on the start of a word or on
 // roots that turn up inside words ("нахуй", "заебал").
-const SWEAR = /^(бля|бляд|ебл|ебан|ебат|еби|ёб|ебу|ебн|сук[аио]|сучк|муда|мудак|пидор|пидр|залуп|шлюх|гандон|долбо|далба)|ху[йеёяию]|пизд|[ауоыи]еб|ъеб/i;
+// Prefixes of "заебал", "нахер", "охерел"; not "с" ("себя") or "ре" ("ребята").
+const SWEAR_PREFIX = "(?:на|за|по|вы|от|об|под|при|про|пере|раз|до|съ|у|вз|из|о|а)?";
+const SWEAR = new RegExp(
+  "(?:^|-)(?:бля(?![хш])|ебл|ебан|ебат|еби|ёб|ебу|ебн|сук[аио]|сучк|муда|мудак|пидор|пидр|залуп|шлюх|гандон|долбо|далба)" +
+    // "бляха" is a belt buckle, "Херсон" and "херувим" start with "хер" too.
+    `|(?:^|-)${SWEAR_PREFIX}(?:[её]б|говн|говен|говён|хер(?:н|ов|ач|ак|ил|ел|ан)|хер(?:ом|а|у|е|ы)?$|хул[ие]$)` +
+    "|ху[йеёяию]|пизд|[ауоыи]еб|ъеб",
+  "i",
+);
 
 export function isSwear(word: string) {
   const w = clean(word);
@@ -472,6 +540,6 @@ export async function aiTitle(opts: {
     ],
     { temperature: 0.7, timeoutMs: 120_000 },
   );
-  const text = answer?.split("\n")[0].replace(/["«»#*]/g, "").trim();
+  const text = answer?.split("\n").find((line) => line.trim())?.replace(/["«»#*]/g, "").trim();
   return text ? fit(text, 34) : null;
 }

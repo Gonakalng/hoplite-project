@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Caption } from "@remotion/captions";
 import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
-import { finishClip } from "./finish.ts";
+import { decodes, ENCODE_MS, finishClip, probe } from "./finish.ts";
 import { type AiEdit, aiEdit, combine, judgeMoment, type Judgement } from "./judge.ts";
 import { chooseLayout, fidgetLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, OUT_W, titleY } from "./layout.ts";
 import { renderFidget } from "./fidget.ts";
@@ -36,24 +36,42 @@ type Source = {
 };
 
 // ffmpeg runs inside the buffer folder and gets relative names: the concat:
-// protocol and the ass filter both break on Windows drive letters. -ss goes
-// before -i so timestamps start at 0 and line up with the subtitles.
+// protocol and the ass filter both break on Windows drive letters. Timestamps
+// must start at 0 at `from` to line up with the subtitles, so the first
+// `offset` seconds are cut inside the filter graph (see `cutStart`). An input
+// -ss can't do it: in MPEG-TS the audio starts at the offset but the video
+// only at the next keyframe, and the gap becomes a frozen first frame.
 function source(opts: Source) {
-  const cwd = path.dirname(opts.segments[0].file);
-  const offset = Math.max(0, (opts.from - opts.segments[0].wallStart) / 1000);
+  // Start from the segment that holds `from`: it begins on a keyframe, and
+  // earlier ones would only be decoded for nothing.
+  let first = 0;
+  while (first + 1 < opts.segments.length && opts.segments[first + 1].wallStart <= opts.from) first++;
+  const segments = opts.segments.slice(first);
+  const cwd = path.dirname(segments[0].file);
+  const offset = Math.max(0, (opts.from - segments[0].wallStart) / 1000);
   const duration = (opts.to - opts.from) / 1000;
-  const input = "concat:" + opts.segments.map((s) => path.basename(s.file)).join("|");
-  return { cwd, offset, duration, input, seek: ["-ss", offset.toFixed(2), "-t", duration.toFixed(2), "-i", input] };
+  const input = "concat:" + segments.map((s) => path.basename(s.file)).join("|");
+  return { cwd, offset, duration, input };
 }
+
+// Filters that keep `duration` seconds after the first `offset` and restart
+// the clock at 0; "a" for audio.
+const cutStart = (kind: "" | "a", offset: number, duration: number) =>
+  `${kind}trim=start=${offset.toFixed(3)}:duration=${duration.toFixed(3)},${kind}setpts=PTS-${offset.toFixed(3)}/TB`;
 
 async function detectLayout(opts: Source): Promise<Layout> {
   const { config, log } = opts;
   if (config.clip.layout === "image") {
-    if (imageFile(config)) {
+    const picture = imageFile(config);
+    if (picture && (await decodes(opts.ffmpeg, picture))) {
       log("картинка вместо вебки, снизу игра");
       return { kind: "image", camH: IMAGE_H };
     }
-    log("картинка вместо вебки не выбрана или удалена: весь кадр на размытом фоне");
+    log(
+      picture
+        ? "картинка вместо вебки повреждена и не открывается: весь кадр на размытом фоне"
+        : "картинка вместо вебки не выбрана или удалена: весь кадр на размытом фоне",
+    );
     return { kind: "blur" };
   }
   const { cwd, offset, duration, input } = source(opts);
@@ -173,7 +191,12 @@ export async function cutClip(
     opts.onStage?.("распознаю речь");
     const wav = `${base}.wav`;
     try {
-      await run(opts.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...source(opts).seek, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { cwd });
+      const win = source(opts);
+      await run(
+        opts.ffmpeg,
+        ["-hide_banner", "-loglevel", "error", "-y", "-i", win.input, "-vn", "-af", cutStart("a", win.offset, win.duration), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
+        { cwd, timeoutMs: ENCODE_MS / 2 },
+      );
       audio = readWavFrames(path.join(cwd, wav));
       const started = Date.now();
       ({ captions, sounds } = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles)));
@@ -255,7 +278,8 @@ export async function cutClip(
   const clipCaptions = captions
     .filter((c) => c.startMs >= plan.startMs && c.endMs <= plan.endMs)
     .map((c) => ({ ...c, startMs: shift(c.startMs), endMs: shift(c.endMs) }));
-  const { duration, seek } = source({ ...opts, from: opts.from + plan.startMs, to: opts.from + plan.endMs });
+  const clip = source({ ...opts, from: opts.from + plan.startMs, to: opts.from + plan.endMs });
+  const { duration } = clip;
   const censor = config.subtitles.censor;
   const bleeps = censor ? clipCaptions.filter((c) => isSwear(c.text)).map((c) => [c.startMs / 1000, c.endMs / 1000]) : [];
 
@@ -307,19 +331,29 @@ export async function cutClip(
     subtitles = `ass=${base}.ass:fontsdir=fonts`;
   }
 
-  const banner = bannerFile(config);
+  let banner = bannerFile(config);
+  if (banner && !(await decodes(opts.ffmpeg, banner))) {
+    log("баннер повреждён и не открывается: делаю клип без него");
+    banner = null;
+  }
   const finishing = config.clip.smartCut || banner !== null;
   const bodyFile = finishing ? path.join(cwd, `${base}.body.mp4`) : opts.out;
   if (bleeps.length) log(`закрываю мат: ${bleeps.length}`);
+  // A stream without sound has no audio to cut or map.
+  const hasAudio = (await probe(opts.ffmpeg, clip.input, clip.cwd)).audio;
   // Swears muted and covered by a beep.
   const during = bleeps.map(([a, b]) => `between(t,${a.toFixed(2)},${b.toFixed(2)})`).join("+");
-  const audioGraph = bleeps.length
-    ? `;[0:a:0]volume=0:enable='${during}'[am];` +
-      `sine=frequency=1000:sample_rate=48000:duration=${duration.toFixed(2)},volume='if(${during},0.25,0)':eval=frame[bp];` +
-      "[am][bp]amix=inputs=2:duration=first:normalize=0[a]"
-    : "";
+  const audioGraph = !hasAudio
+    ? ""
+    : `;[0:a:0]${cutStart("a", clip.offset, duration)}[ta]` +
+      (bleeps.length
+        ? `;[ta]volume=0:enable='${during}'[am];` +
+          `sine=frequency=1000:sample_rate=48000:duration=${duration.toFixed(2)},volume='if(${during},0.25,0)':eval=frame[bp];` +
+          "[am][bp]amix=inputs=2:duration=first:normalize=0[a]"
+        : "");
 
   opts.onStage?.("монтирую");
+  const fidgetFile = `${base}.fidget.mp4`;
   let fidget: string | null = null;
   try {
     if (layout.kind === "fidget") {
@@ -328,29 +362,33 @@ export async function cutClip(
       // at the time it will have in the finished clip.
       const kept = plan.keep.map(([a, b]) => [shift(a), shift(b)] as [number, number]);
       const timeAt = config.clip.smartCut ? (s: number) => mapTime(kept, s * 1000) / 1000 : undefined;
-      fidget = await makeFidget(opts, layout, `${base}.fidget.mp4`, duration, opts.at % 2147483647, timeAt);
+      fidget = await makeFidget(opts, layout, fidgetFile, duration, opts.at % 2147483647, timeAt);
       opts.onStage?.("монтирую");
     }
     await run(
       opts.ffmpeg,
       [
         "-hide_banner", "-loglevel", "error", "-y",
-        ...seek,
+        "-i", clip.input,
         ...imageInput(layout, config, duration, fidget),
-        "-filter_complex", layoutFilter(layout, subtitles) + audioGraph,
+        "-filter_complex", `[0:v]${cutStart("", clip.offset, duration)}[tv];` + layoutFilter(layout, subtitles, "[tv]") + audioGraph,
         "-map", "[v]",
-        "-map", bleeps.length ? "[a]" : "0:a:0?",
+        ...(hasAudio ? ["-map", bleeps.length ? "[a]" : "[ta]"] : []),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", finishing ? "16" : "20", "-pix_fmt", "yuv420p",
         "-r", "30",
         "-c:a", "aac", "-b:a", finishing ? "192k" : "160k",
+        "-t", duration.toFixed(3),
         "-movflags", "+faststart",
         bodyFile,
       ],
-      { cwd },
+      { cwd, timeoutMs: ENCODE_MS },
     );
+  } catch (error) {
+    rmSync(bodyFile, { force: true });
+    throw error;
   } finally {
     rmSync(path.join(cwd, `${base}.ass`), { force: true });
-    if (fidget) rmSync(path.join(cwd, fidget), { force: true });
+    rmSync(path.join(cwd, fidgetFile), { force: true });
   }
 
   let total = duration;
@@ -368,6 +406,17 @@ export async function cutClip(
         bannerSeconds: config.clip.bannerSeconds,
         log,
       });
+    } catch (error) {
+      // The encoded clip is good; pauses and banner are extras.
+      log(`не удалось вырезать паузы и добавить баннер, оставляю клип как есть: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
+      try {
+        copyFileSync(bodyFile, opts.out);
+      } catch (copyError) {
+        rmSync(opts.out, { force: true });
+        throw copyError;
+      }
+      const real = (await probe(opts.ffmpeg, opts.out)).seconds;
+      total = Number.isFinite(real) ? real : duration;
     } finally {
       rmSync(bodyFile, { force: true });
     }
@@ -396,7 +445,10 @@ function bannerFile(config: Config) {
 // a real clip.
 export async function previewFrame(opts: Source & { out: string }) {
   const { config } = opts;
-  const { cwd, duration } = source(opts);
+  const clip = source(opts);
+  const { cwd, duration } = clip;
+  // Decoding starts at the segment that holds the middle, not at the first one.
+  const mid = source({ ...opts, from: (opts.from + opts.to) / 2 });
   const layout = await detectLayout(opts);
   const ass = `preview-${Date.now()}.ass`;
   copyFonts(cwd);
@@ -421,28 +473,29 @@ export async function previewFrame(opts: Source & { out: string }) {
       titleY: titleY(layout),
     }),
   );
+  const fidgetFile = `preview-${Date.now()}.fidget.mp4`;
   let fidget: string | null = null;
   try {
     // A few seconds in, so the preview shows the ball moving, not the start.
-    fidget = await makeFidget(opts, layout, `preview-${Date.now()}.fidget.mp4`, 1, Date.now() % 2147483647, (s) => s + 4);
+    fidget = await makeFidget(opts, layout, fidgetFile, 1, Date.now() % 2147483647, (s) => s + 4);
     await run(
       opts.ffmpeg,
       [
         "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", (source(opts).offset + duration / 2).toFixed(2),
-        "-i", source(opts).input,
+        "-i", mid.input,
         ...imageInput(layout, config, duration, fidget),
-        "-filter_complex", layoutFilter(layout, `ass=${ass}:fontsdir=fonts`),
+        // A picture from the middle, cut as in the clip: after an input -ss the fidget stack got no frame.
+        "-filter_complex", `[0:v]${cutStart("", mid.offset, 1)}[tv];` + layoutFilter(layout, `ass=${ass}:fontsdir=fonts`, "[tv]"),
         "-map", "[v]",
         "-frames:v", "1",
         "-q:v", "3",
         opts.out,
       ],
-      { cwd },
+      { cwd, timeoutMs: ENCODE_MS / 5 },
     );
   } finally {
     rmSync(path.join(cwd, ass), { force: true });
-    if (fidget) rmSync(path.join(cwd, fidget), { force: true });
+    rmSync(path.join(cwd, fidgetFile), { force: true });
   }
   return layout;
 }
