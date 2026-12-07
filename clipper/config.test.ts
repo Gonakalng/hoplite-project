@@ -208,11 +208,36 @@ test("the recording buffer covers the longest clip any channel can make, plus a 
   assert.equal(
     buffer({
       bufferMinutes: 2,
-      channels: [{ url: "https://twitch.tv/a", settings: { clip: { preRollSeconds: 120, postRollSeconds: 40 } } }],
+      channels: [{ url: "https://kick.com/a", settings: { clip: { preRollSeconds: 120, postRollSeconds: 40 } } }],
     }),
     4,
   );
   assert.equal(buffer({ bufferMinutes: 60, clip: { maxSeconds: 180 } }), 60);
+});
+
+test("with viewer clips on for a Twitch channel the recording reaches back past Twitch's ten-minute list refresh", () => {
+  const buffer = (input: object) => normalizeConfig(input).bufferMinutes;
+  assert.equal(buffer({ channels: [{ url: "https://twitch.tv/a" }] }), 13);
+  assert.equal(buffer({ bufferMinutes: 20, channels: [{ url: "https://twitch.tv/a" }] }), 20);
+  assert.equal(buffer({ channels: [{ url: "https://kick.com/a" }] }), 10);
+  assert.equal(buffer({ channels: [{ url: "https://twitch.tv/a" }], detector: { viewerClips: { enabled: false } } }), 10);
+  assert.equal(
+    buffer({
+      channels: [{ url: "https://twitch.tv/a" }, { url: "https://twitch.tv/b", settings: { detector: { viewerClips: { enabled: true } } } }],
+      detector: { viewerClips: { enabled: false } },
+    }),
+    13,
+  );
+});
+
+test("viewer clips are looked up unless turned off, for everyone or for one streamer", () => {
+  assert.equal(normalizeConfig({}).detector.viewerClips.enabled, true);
+  assert.equal(normalizeConfig({ detector: { viewerClips: null } }).detector.viewerClips.enabled, true);
+  const config = normalizeConfig({
+    channels: [{ url: "https://twitch.tv/a", settings: { detector: { viewerClips: { enabled: false } } } }, { url: "https://twitch.tv/b" }],
+  });
+  assert.equal(channelConfig(config, config.channels[0]).detector.viewerClips.enabled, false);
+  assert.equal(channelConfig(config, config.channels[1]).detector.viewerClips.enabled, true);
 });
 
 test("the example config, once normalised, matches the code defaults", () => {
@@ -220,5 +245,6 @@ test("the example config, once normalised, matches the code defaults", () => {
   const strip = (config: ReturnType<typeof normalizeConfig>) =>
     JSON.parse(JSON.stringify(config, (key, value) => (key === "channels" || key === "keywords" ? undefined : value)));
   assert.equal(example.version, defaults.version);
-  assert.deepEqual(strip(normalizeConfig(example)), strip(defaults));
+  // Without its channel: a Twitch one makes the recording longer than the default.
+  assert.deepEqual(strip(normalizeConfig({ ...example, channels: [] })), strip(defaults));
 });

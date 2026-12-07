@@ -4,7 +4,7 @@ import type { Caption } from "@remotion/captions";
 import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
 import { decodes, ENCODE_MS, finishClip, probe } from "./finish.ts";
-import { type AiEdit, aiEdit, combine, judgeMoment, type Judgement } from "./judge.ts";
+import { type AiEdit, aiEdit, combine, judgeMoment, type Judgement, withViewers } from "./judge.ts";
 import { chooseLayout, fidgetLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, OUT_W, titleY } from "./layout.ts";
 import { renderFidget } from "./fidget.ts";
 import type { Box } from "./face.ts";
@@ -167,6 +167,8 @@ export async function cutClip(
     // What chat wrote and how loud the stream was (wall clock), for editing.
     chat?: { at: number; text: string }[];
     loudness?: { at: number; db: number }[];
+    // How many viewers made their own clip of this stretch.
+    viewers?: number;
     onStage?: (stage: string) => void;
     // Whether speech recognition worked: null, or why it failed.
     onSpeech?: (error: string | null) => void;
@@ -266,7 +268,7 @@ export async function cutClip(
   if (config.select.enabled) {
     opts.onStage?.("оцениваю момент");
     const auto = judgeMoment({ plan, windowMs, captions: heard ? captions : null, sounds, chat });
-    judgement = combine(auto, edit ? { score: edit.score, why: edit.why } : null);
+    judgement = withViewers(combine(auto, edit ? { score: edit.score, why: edit.why } : null), opts.viewers ?? 0);
     log(`оценка момента: ${judgement.score}/10` + (judgement.why.length ? ` (${judgement.why.join(", ")})` : ""));
     if (!opts.manual && judgement.score < config.select.minScore) {
       return { rejected: true as const, judgement };

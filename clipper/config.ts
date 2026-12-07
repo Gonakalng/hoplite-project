@@ -60,6 +60,7 @@ export const CHANNEL_SETTINGS = [
   "detector.chat.multiplier",
   "detector.audio.enabled",
   "detector.audio.thresholdDb",
+  "detector.viewerClips.enabled",
 ] as const;
 
 // How much each kind of moment counts when choosing what to cut, 0-10.
@@ -153,6 +154,8 @@ export type Config = {
       baselineSeconds: number;
       thresholdDb: number;
     };
+    // Twitch only: clips viewers make of the stream, looked up once a minute.
+    viewerClips: { enabled: boolean };
   };
   publish: {
     youtube: {
@@ -219,6 +222,7 @@ export const defaults: Config = {
       keywords: [],
     },
     audio: { enabled: true, baselineSeconds: 120, thresholdDb: 10 },
+    viewerClips: { enabled: true },
   },
   publish: {
     youtube: {
@@ -410,6 +414,7 @@ export function normalizeConfig(input: unknown): Config {
         baselineSeconds: num(c.detector.audio.baselineSeconds, d.detector.audio.baselineSeconds, 20, 1800),
         thresholdDb: num(c.detector.audio.thresholdDb, d.detector.audio.thresholdDb, 3, 40),
       },
+      viewerClips: { enabled: bool(c.detector.viewerClips.enabled, d.detector.viewerClips.enabled) },
     },
     publish: {
       youtube: {
@@ -446,6 +451,11 @@ export function normalizeConfig(input: unknown): Config {
     ({ clip }) => Math.max(clip.preRollSeconds + clip.postRollSeconds, clip.maxSeconds),
   );
   config.bufferMinutes = Math.max(config.bufferMinutes, Math.ceil(Math.max(...longest) / 60) + 1);
+  // A viewer's clip is first seen up to ten minutes after it was made (see
+  // listViewerClips), then a minute passes until the next look, and the clip
+  // of its moment starts before it: all of that must still be on disk.
+  const viewerClips = config.channels.some((ch) => twitchLogin(ch) && channelConfig(config, ch).detector.viewerClips.enabled);
+  if (viewerClips) config.bufferMinutes = Math.max(config.bufferMinutes, 13);
   return config;
 }
 

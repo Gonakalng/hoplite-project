@@ -15,6 +15,8 @@ export type ClipRecord = {
   // How good the moment is, 0-10, and why.
   score?: number;
   why?: string[];
+  // How many viewer clips of the moment the score includes.
+  viewers?: number;
   // Waiting to be compared with the other moments of its round.
   candidate?: boolean;
   youtubeId?: string;

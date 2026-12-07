@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ClipperApp, sessionAt } from "./app.ts";
-import { normalizeConfig } from "./config.ts";
+import { type ChannelConfig, normalizeConfig } from "./config.ts";
 import type { Segment } from "./recorder.ts";
+import type { ViewerClips, ViewerMoment } from "./viewers.ts";
 import { envWith } from "./youtube.ts";
 
 const seg = (session: number, wallStart: number, wallEnd: number): Segment => ({ file: `s${session}_${wallStart}.ts`, session, wallStart, wallEnd });
@@ -61,5 +62,62 @@ test("speech is needed whenever any clip would be transcribed", () => {
   config.clip.title = false;
   config.channels[0].settings = { subtitles: { enabled: true } };
   assert.equal(app.needsSpeech(), true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a moment viewers clipped: a vote for the clip in selection, a second look at a weak one, or a new moment", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "app-"));
+  // Not Twitch, so nothing connects to a chat; the programs don't exist, so
+  // the recorder idles and any cut fails at once.
+  const config = normalizeConfig({ workDir: dir, channels: [{ url: "https://kick.com/foo" }] });
+  const app = new ClipperApp(config);
+  app.tools = { ffmpeg: path.join(dir, "no-ffmpeg"), ytDlp: path.join(dir, "no-yt-dlp") };
+  const taken: string[] = [];
+  app.subscribe((e) => {
+    const match = e.type === "log" && /^момент(?:!| в очереди) \(?(зритель[^)]*)/.exec(e.line.message);
+    if (match) taken.push(match[1].replace(/:.*/, ""));
+  });
+  (app as unknown as { startChannel(channel: ChannelConfig): void }).startChannel(config.channels[0]);
+  const runner = app.channels.get("foo") as unknown as {
+    recorder: { segments: Segment[]; live: boolean; session: number };
+    weak: number[];
+    viewers: ViewerClips;
+    viewerMoments(moments: ViewerMoment[]): void;
+    stop(): Promise<void>;
+  };
+  const MIN = 60_000;
+  const now = Date.now();
+  // The cut leaves its working files next to the recording.
+  runner.recorder.segments = [{ ...seg(1, now - 9 * MIN, now), file: path.join(dir, "s1_000000.ts") }];
+  runner.recorder.session = 1;
+  runner.recorder.live = true;
+  // What the viewers' clip of a moment at `at` looks like in Twitch's list.
+  const pressed = (id: string, at: number, title: string) => ({ id, title, at: at + 8000 });
+  const report = (...clips: ReturnType<typeof pressed>[]) => runner.viewerMoments(runner.viewers.add(clips, now));
+
+  const made = now - 5 * MIN;
+  app.clips.add({ id: "foo-1", file: "a.mp4", channel: "foo", url: "", at: new Date(made).toISOString(), reason: "чат", title: "А", durationSeconds: 30, layout: "blur", score: 4, why: ["яркий пик"], candidate: true });
+  report(pressed("v1", made + 5000, "тот же момент"));
+  assert.deepEqual([app.clips.get("foo-1")?.score, app.clips.get("foo-1")?.viewers], [6, 1]);
+  report(pressed("v2", made + 15_000, "и ещё один"));
+  assert.deepEqual(app.clips.get("foo-1")?.why, ["клипов зрителей: 2", "яркий пик"]);
+  assert.equal(app.clips.get("foo-1")?.score, 6.5);
+  // Within the pause between clips of it, but outside what the clip shows: no vote.
+  report(pressed("v3", made + 80_000, "рядом"));
+  assert.equal(app.clips.get("foo-1")?.score, 6.5);
+  assert.deepEqual(taken, []);
+
+  report(pressed("old", now - 20 * MIN, "до начала записи"));
+  assert.deepEqual(taken, []);
+
+  const weak = now - 3 * MIN;
+  runner.weak = [weak];
+  report(pressed("v4", weak + 20_000, "слабый"));
+  assert.deepEqual(runner.weak, []);
+  report(pressed("v5", now - MIN, "новый"));
+  report(pressed("v6", now - MIN + 40_000, "новый, другой зритель"));
+  assert.deepEqual(taken, ["зритель сделал клип «слабый»", "зритель сделал клип «новый»"]);
+
+  await runner.stop();
   rmSync(dir, { recursive: true, force: true });
 });

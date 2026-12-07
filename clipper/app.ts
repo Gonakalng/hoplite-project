@@ -17,7 +17,7 @@ import {
 } from "./config.ts";
 import { cutClip, previewFrame } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
-import { pickBest } from "./judge.ts";
+import { pickBest, withViewers } from "./judge.ts";
 import { localStatus } from "./llm.ts";
 import { stopBuiltin } from "./builtin-llm.ts";
 import { meanVolume, Recorder, type Segment, sleep } from "./recorder.ts";
@@ -25,6 +25,10 @@ import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
 import { tiktokConnected, uploadToTiktok } from "./tiktok.ts";
 import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
+import { listViewerClips, ViewerClips, type ViewerMoment } from "./viewers.ts";
+
+// How often Twitch is asked which clips viewers made.
+const VIEWER_CLIPS_MS = 60_000;
 
 export type Platform = "youtube" | "tiktok";
 
@@ -98,6 +102,7 @@ class ChannelRunner {
         if (trigger) this.clip(trigger);
       }, 1000);
       signal.addEventListener("abort", () => clearInterval(timer));
+      void this.watchViewerClips(login, tools.ytDlp, signal);
     }
     const round = setInterval(() => {
       if (Date.now() - this.roundStarted >= this.config.select.roundMinutes * 60_000) this.endRound();
@@ -198,6 +203,66 @@ class ChannelRunner {
     for (const p of platforms) this.app.publish(id, p, false);
   }
 
+  // What viewers clipped, and the moments passed on as weak that they may
+  // yet vouch for.
+  private viewers = new ViewerClips();
+  private weak: number[] = [];
+
+  // Viewer clips of the stretch that a clip of the moment at `at` is cut from.
+  private votes(at: number) {
+    const { preRollSeconds, postRollSeconds } = this.config.clip;
+    return this.viewers.count(at - preRollSeconds * 1000, at + postRollSeconds * 1000);
+  }
+
+  // Asks once a minute which clips viewers made, while the stream is on.
+  private async watchViewerClips(login: string, ytDlp: string, signal: AbortSignal) {
+    let failed = false;
+    while (!signal.aborted) {
+      await sleep(VIEWER_CLIPS_MS, signal);
+      if (signal.aborted || !this.recorder.live || !this.config.detector.viewerClips.enabled) continue;
+      let clips;
+      try {
+        clips = await listViewerClips(ytDlp, login);
+      } catch (error) {
+        // Not an official Twitch interface: it can stop working any day.
+        if (!failed) this.log(`не удалось узнать клипы зрителей, пока работаю без них: ${(error as Error).message}`);
+        failed = true;
+        continue;
+      }
+      if (signal.aborted) break;
+      if (failed) this.log("клипы зрителей снова читаются");
+      failed = false;
+      this.viewerMoments(this.viewers.add(clips, Date.now()));
+    }
+  }
+
+  // Viewers clipped these moments. A clip of one that waits in this round's
+  // selection gets their vote; one the rules passed on as weak is cut after
+  // all; one nobody noticed becomes a moment of its own.
+  private viewerMoments(moments: ViewerMoment[]) {
+    const recordedFrom = this.recorder.segments[0]?.wallStart ?? Infinity;
+    const cooldown = this.config.detector.cooldownSeconds * 1000;
+    for (const { at, title } of moments) {
+      // Clipped before this recording began: nothing to cut it from.
+      if (at < recordedFrom) continue;
+      const near = (other: number) => Math.abs(at - other) < cooldown;
+      const made = this.app.clips.clips.find((c) => c.channel === this.name && c.candidate && near(Date.parse(c.at)));
+      if (made) {
+        const votes = this.votes(Date.parse(made.at));
+        if (made.score === undefined || votes <= (made.viewers ?? 0)) continue;
+        const { score, why } = withViewers({ score: made.score, why: made.why ?? [] }, votes, made.viewers ?? 0);
+        this.log(`зрители тоже вырезали «${made.title ?? made.file}»: оценка ${made.score} → ${score}`);
+        this.app.clips.update(made.id, { score, why, viewers: votes });
+        this.app.changed();
+        continue;
+      }
+      const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
+      const weak = this.weak.findIndex(near);
+      const trigger = weak >= 0 ? { at: this.weak.splice(weak, 1)[0], reason, past: true } : this.detector.external(at, reason);
+      if (trigger) this.clip(trigger);
+    }
+  }
+
   private clip(trigger: Trigger, manual = false) {
     if (this.stopping || !this.recorder.live) return;
     const release = this.recorder.hold(trigger.at - this.config.clip.preRollSeconds * 1000);
@@ -241,11 +306,12 @@ class ChannelRunner {
       let to = trigger.at + post;
       // Wait for the seconds after the moment. While chat or sound stay above
       // the bar the moment isn't over, so the clip grows with it. A moment
-      // from the queue is over already; what's hot now is a later one. When
-      // the channel is stopped, or the session of the moment has ended (the
-      // stream dropped), nothing more will come: cut what there is.
+      // from the queue, or one reported late, is over already; what's hot now
+      // is a later one. When the channel is stopped, or the session of the
+      // moment has ended (the stream dropped), nothing more will come: cut
+      // what there is.
       while (!signal.aborted) {
-        const surgeEnd = queued ? to : Math.min(longest, this.detector.lastHotAt + post);
+        const surgeEnd = queued || trigger.past ? to : Math.min(longest, this.detector.lastHotAt + post);
         if (surgeEnd > to) {
           to = surgeEnd;
           if (this.clipping) this.clipping.stage = "момент продолжается, записываю дальше";
@@ -274,6 +340,7 @@ class ChannelRunner {
       const stamp = new Date(trigger.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const file = `${this.name}_${stamp}.mp4`;
       const history = this.recorder.segments.filter((s) => s.session === session);
+      const counted = this.votes(trigger.at);
       const result = await cutClip({
         ffmpeg: this.app.tools!.ffmpeg,
         segments,
@@ -286,6 +353,7 @@ class ChannelRunner {
         config,
         chat: this.detector.chatLog.filter((c) => c.at >= start && c.at <= end + 15_000),
         loudness: this.detector.loudLog.filter((l) => l.at >= start && l.at <= end),
+        viewers: counted,
         log: this.log,
         channel: this.name,
         onSpeech: (error) => this.app.speech(error),
@@ -296,11 +364,16 @@ class ChannelRunner {
       });
       if (result.rejected) {
         this.counts.weak++;
+        // Viewers may clip it yet; then it gets one more look.
+        if (!trigger.past) this.weak = [...this.weak.filter((at) => at > Date.now() - config.bufferMinutes * 60_000), trigger.at];
         this.decide(`пропустил слабый момент (оценка ${result.judgement.score} из 10${result.judgement.why.length ? `: ${result.judgement.why.join(", ")}` : ""})`);
         this.log(`момент слабый (оценка ${result.judgement.score} < ${config.select.minScore}), клип не делаю`);
         return;
       }
-      const { title, layout, duration, judgement } = result;
+      const { title, layout, duration } = result;
+      // Viewers may have clipped the moment while it was being cut.
+      const votes = this.votes(trigger.at);
+      const judgement = result.judgement && withViewers(result.judgement, votes, counted);
       this.counts.made++;
       this.decide(`сделал клип «${title ?? "без названия"}»${judgement ? ` (оценка ${judgement.score})` : ""}`);
       // Found by the program: waits for the end of the round to be compared.
@@ -321,6 +394,7 @@ class ChannelRunner {
         durationSeconds: Math.round(duration),
         layout: layout.kind,
         ...(judgement ? { score: judgement.score, why: judgement.why } : {}),
+        ...(judgement && votes ? { viewers: votes } : {}),
         ...(candidate ? { candidate: true } : {}),
       });
       this.lastClipAt = Date.now();
@@ -549,6 +623,8 @@ export class ClipperApp {
     const name = uniqueChannelName(this.config.channels.map(channelName), channel);
     if (name !== derived) channel.name = name;
     this.config.channels.push(channel);
+    // A Twitch channel may need a longer recording than there was so far.
+    this.config.bufferMinutes = normalizeConfig(this.config).bufferMinutes;
     saveConfig(this.config);
     this.log(null, `Добавлен канал ${name}`);
     this.startChannel(channel);
