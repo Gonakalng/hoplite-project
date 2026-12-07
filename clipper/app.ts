@@ -1,5 +1,6 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { type Bench, benchSummary, loadBench, runBench, saveBench } from "./bench.ts";
 import { watchTwitchChat } from "./chat.ts";
 import { ClipStore } from "./clips.ts";
 import {
@@ -461,6 +462,25 @@ class ChannelRunner {
     });
   }
 
+  // Bytes of disk a second of this stream takes, from the last five minutes;
+  // null when it isn't live or has only just started.
+  recordingRate() {
+    const last = this.recorder.segments.at(-1);
+    if (!this.recorder.live || !last) return null;
+    let bytes = 0;
+    let ms = 0;
+    for (const s of this.recorder.segments) {
+      if (s.session !== last.session || s.wallEnd < last.wallEnd - 5 * 60_000) continue;
+      try {
+        bytes += statSync(s.file).size;
+        ms += s.wallEnd - s.wallStart;
+      } catch {
+        // Pruned a moment ago.
+      }
+    }
+    return ms >= 30_000 ? bytes / (ms / 1000) : null;
+  }
+
   status() {
     const { stats } = this.detector;
     const recorded = this.recorder.segments.length
@@ -514,6 +534,42 @@ export class ClipperApp {
     const clipsDir = path.join(this.workDir, "clips");
     mkdirSync(clipsDir, { recursive: true });
     this.clips = new ClipStore(clipsDir);
+    this.bench = { running: false, result: loadBench(this.workDir), error: null };
+  }
+
+  // The last measurement of this computer, and whether one is running now.
+  bench: { running: boolean; result: Bench | null; error: string | null };
+
+  // Measures the computer in the background; the panel shows the result.
+  startBench() {
+    if (!this.tools || !this.setup.ready) throw new Error("Программа ещё запускается");
+    if (this.bench.running) throw new Error("Замер уже идёт");
+    this.bench = { ...this.bench, running: true, error: null };
+    this.changed();
+    void runBench({
+      ffmpeg: this.tools.ffmpeg,
+      config: this.config,
+      workDir: this.workDir,
+      log: (msg) => this.log(null, msg),
+      ensure: (model) => this.installWhisper(model),
+      busy: () => [...this.channels.values()].some((c) => c.clipping !== null),
+      recordingGbPerHour: () => {
+        const rates = [...this.channels.values()].map((c) => c.recordingRate()).filter((r) => r !== null);
+        return rates.length ? (rates.reduce((a, b) => a + b, 0) / rates.length) * 3600 / 2 ** 30 : null;
+      },
+    })
+      .then(
+        (result) => {
+          saveBench(this.workDir, result);
+          this.bench = { running: false, result, error: null };
+          this.log(null, "Замер готов, результат в настройках");
+        },
+        (error) => {
+          this.bench = { ...this.bench, running: false, error: (error as Error).message };
+          this.log(null, `Замер не удался: ${(error as Error).message}`);
+        },
+      )
+      .finally(() => this.changed());
   }
 
   get workDir() {
@@ -883,6 +939,12 @@ export class ClipperApp {
       tiktok: {
         connected: tiktokConnected(),
         hasClient: Boolean(process.env.TIKTOK_CLIENT_KEY && process.env.TIKTOK_CLIENT_SECRET),
+      },
+      bench: {
+        running: this.bench.running,
+        at: this.bench.result?.at ?? null,
+        lines: this.bench.result ? benchSummary(this.bench.result) : [],
+        error: this.bench.error,
       },
     };
   }
