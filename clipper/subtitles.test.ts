@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
-import { captionPages, captionsToAss, momentTitle, splitTitle } from "./subtitles.ts";
+import { captionPages, captionsToAss, cleanSpeech, fontsDir, modelFiles, momentTitle, reinstallKeepingModels, splitTitle } from "./subtitles.ts";
 
 // Words spaced 300 ms apart, as Whisper returns them: leading space, punctuation attached.
 function speech(startMs: number, text: string): Caption[] {
