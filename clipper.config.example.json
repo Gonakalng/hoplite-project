@@ -46,7 +46,8 @@
         "клип"
       ]
     },
-    "audio": {"enabled": true, "thresholdDb": 10}
+    "audio": {"enabled": true, "thresholdDb": 10},
+    "viewerClips": {"enabled": true}
   },
   "publish": {
     "youtube": {
