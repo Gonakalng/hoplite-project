@@ -36,15 +36,28 @@ type Source = {
 };
 
 // ffmpeg runs inside the buffer folder and gets relative names: the concat:
-// protocol and the ass filter both break on Windows drive letters. -ss goes
-// before -i so timestamps start at 0 and line up with the subtitles.
+// protocol and the ass filter both break on Windows drive letters. Timestamps
+// must start at 0 at `from` to line up with the subtitles, so the first
+// `offset` seconds are cut inside the filter graph (see `cutStart`). An input
+// -ss can't do it: in MPEG-TS the audio starts at the offset but the video
+// only at the next keyframe, and the gap becomes a frozen first frame.
 function source(opts: Source) {
-  const cwd = path.dirname(opts.segments[0].file);
-  const offset = Math.max(0, (opts.from - opts.segments[0].wallStart) / 1000);
+  // Start from the segment that holds `from`: it begins on a keyframe, and
+  // earlier ones would only be decoded for nothing.
+  let first = 0;
+  while (first + 1 < opts.segments.length && opts.segments[first + 1].wallStart <= opts.from) first++;
+  const segments = opts.segments.slice(first);
+  const cwd = path.dirname(segments[0].file);
+  const offset = Math.max(0, (opts.from - segments[0].wallStart) / 1000);
   const duration = (opts.to - opts.from) / 1000;
-  const input = "concat:" + opts.segments.map((s) => path.basename(s.file)).join("|");
-  return { cwd, offset, duration, input, seek: ["-ss", offset.toFixed(2), "-t", duration.toFixed(2), "-i", input] };
+  const input = "concat:" + segments.map((s) => path.basename(s.file)).join("|");
+  return { cwd, offset, duration, input };
 }
+
+// Filters that keep `duration` seconds after the first `offset` and restart
+// the clock at 0; "a" for audio.
+const cutStart = (kind: "" | "a", offset: number, duration: number) =>
+  `${kind}trim=start=${offset.toFixed(3)}:duration=${duration.toFixed(3)},${kind}setpts=PTS-${offset.toFixed(3)}/TB`;
 
 async function detectLayout(opts: Source): Promise<Layout> {
   const { config, log } = opts;
