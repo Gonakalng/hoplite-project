@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
@@ -62,6 +62,24 @@ async function installForWindows() {
   }
 }
 
+export const modelFiles = (names: string[]) => names.filter((name) => /^ggml-.+\.bin$/i.test(name));
+
+// The installer clones into a folder that must not exist, but the models in it
+// are up to 3 GB: they wait next door while the folder is rebuilt.
+export async function reinstallKeepingModels(dir: string, install: () => Promise<void>) {
+  const keep = `${dir}-models`;
+  mkdirSync(keep, { recursive: true });
+  if (existsSync(dir)) for (const name of modelFiles(readdirSync(dir))) renameSync(path.join(dir, name), path.join(keep, name));
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    await install();
+  } finally {
+    mkdirSync(dir, { recursive: true });
+    for (const name of readdirSync(keep)) renameSync(path.join(keep, name), path.join(dir, name));
+    rmSync(keep, { recursive: true, force: true });
+  }
+}
+
 export async function ensureWhisper(model: WhisperModel) {
   if (!existsSync(whisperExe)) {
     console.log("Устанавливаю whisper.cpp для субтитров (один раз, несколько минут)...");
@@ -72,9 +90,10 @@ export async function ensureWhisper(model: WhisperModel) {
     } else {
       // An install cut short leaves the folder without the program, and the
       // installer skips a folder that exists.
-      rmSync(whisperPath, { recursive: true, force: true });
       mkdirSync(path.dirname(whisperPath), { recursive: true });
-      await installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false });
+      await reinstallKeepingModels(whisperPath, () =>
+        installWhisperCpp({ to: whisperPath, version: WHISPER_VERSION, printOutput: false }).then(() => undefined),
+      );
     }
   }
   const { alreadyExisted } = await downloadWhisperModel({ model, folder: whisperPath, printOutput: false, onProgress: undefined });
@@ -133,23 +152,75 @@ export async function checkWhisper(opts: Config["subtitles"]) {
   }
 }
 
-// Whisper "hears" these on silence or music; they come from the subtitles of
-// the videos it was trained on.
+// Whisper "hears" these lines on silence or music; they come from the
+// subtitles of the videos it was trained on. Matched against a whole phrase
+// (lower case, no punctuation): a real sentence may contain "редактор" or
+// "подписывайтесь".
 const HALLUCINATIONS = [
-  /субтитр/i,
-  /продолжение следует/i,
-  /dimatorzok/i,
-  /спасибо за (просмотр|внимание)/i,
-  /подпис(ыв|)айтесь/i,
-  /редактор/i,
-  /корректор/i,
-  /закомолдин/i,
-  // Sound descriptions rather than speech: "(ЗВУК ЗВУКА)", "[музыка]".
-  /^\s*[[(*][^\])*]*[\])*]?(\s*[[(*][^\])*]*[\])*]?)*\s*$/,
+  /^продолжение следует$/,
+  /^(всем )?спасибо за (просмотр|внимание)$/,
+  /^субтитры (сделал|создавал|делал|создал|подогнал|добавил) [\p{L}\p{N}_]+$/u,
+  /^(субтитры )?(dimatorzok|закомолдин)$/,
+  /^спасибо за субтитры( \p{L}+){0,3}$/u,
+  /^редактор субтитров( \p{L} \p{L}{2,})?( корректор \p{L} \p{L}{2,})?$/u,
+  /^корректор \p{L} \p{L}{2,}$/u,
+  /^(не забудьте |пожалуйста )?(подписывайтесь|подпишитесь|подписывайся|подпишись) на (мой |наш |этот )?канал( и (ставьте|ставь) (лайки|лайк))?$/,
 ];
 
-// Non-speech marks like [музыка], (смеётся), *крики*, [BLANK_AUDIO].
-const SOUND_MARK = /^\s*[[(*][^\])*]*[\])*]?(\s*[[(*][^\])*]*[\])*]?)*\s*$/;
+const phraseKey = (text: string) =>
+  text.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}_]+/gu, " ").trim();
+
+const MARK_CLOSE: Record<string, string> = { "[": "]", "(": ")", "*": "*" };
+// Longest sound mark in words, and the pause that ends a phrase.
+const MARK_ITEMS = 8;
+const PHRASE_PAUSE_MS = 1000;
+
+// With one word per item, the clean-up works on phrases: a sound mark like
+// "*Звук выстрела*" or "(громкий смех)" is one sound however many items it
+// spans and never reaches the captions; a phrase is dropped only when it is
+// one of the invented lines as a whole.
+export function cleanSpeech<T extends { text: string; offsets: { from: number; to: number } }>(items: T[]) {
+  const words: T[] = [];
+  const sounds: { startMs: number; endMs: number; text: string }[] = [];
+  let phrase: T[] = [];
+  const flush = () => {
+    const key = phraseKey(phrase.map((w) => w.text).join(""));
+    if (phrase.length && !HALLUCINATIONS.some((re) => re.test(key))) words.push(...phrase);
+    phrase = [];
+  };
+  const markEnd = (from: number, close: string) => {
+    for (let j = from; j < Math.min(items.length, from + MARK_ITEMS); j++) {
+      if (j > from && items[j].offsets.from - items[j - 1].offsets.to > PHRASE_PAUSE_MS) break;
+      if (items[j].text.trim().indexOf(close, j === from ? 1 : 0) >= 0) return j;
+    }
+    return -1;
+  };
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const text = item.text.trim();
+    if (!text) continue;
+    const close = MARK_CLOSE[text[0]];
+    if (close) {
+      flush();
+      const found = markEnd(i, close);
+      const last = found < 0 ? i : found;
+      const mark = items
+        .slice(i, last + 1)
+        .map((w) => w.text)
+        .join("")
+        .trim();
+      if (mark.length > 1 && !/BLANK_AUDIO/i.test(mark)) sounds.push({ startMs: item.offsets.from, endMs: items[last].offsets.to, text: mark });
+      i = last;
+      continue;
+    }
+    if (phrase.length && item.offsets.from - phrase.at(-1)!.offsets.to > PHRASE_PAUSE_MS) flush();
+    phrase.push(item);
+    // "А." in "Редактор субтитров А. Семкин" is an initial, not the end of a sentence.
+    if (/[.!?…]["»”)]*$/.test(text) && !/^\p{L}\.$/u.test(text)) flush();
+  }
+  flush();
+  return { words, sounds };
+}
 
 // Speech as words, plus the non-speech marks Whisper heard (laughter,
 // shouting, shots), which help find the moment but never reach the screen.
@@ -178,24 +249,16 @@ export async function transcribeClip(wav: string, opts: Config["subtitles"]) {
   } finally {
     if (input !== wav) rmSync(input, { force: true });
   }
-  const sounds = output.transcription
-    .filter((item) => SOUND_MARK.test(item.text) && !/BLANK_AUDIO/i.test(item.text))
-    .map((item) => ({ startMs: item.offsets.from, endMs: item.offsets.to, text: item.text.trim() }));
-  // Segment-level filtering: a hallucinated phrase is a whole segment.
-  output.transcription = output.transcription.filter(
-    (item) => !HALLUCINATIONS.some((re) => re.test(item.text)),
-  );
-  const captions: Caption[] = [];
-  for (const c of toCaptions({ whisperCppOutput: output }).captions) {
-    if (c.text.trim() === "") continue;
-    if (/^\s*[[(*].*[\])*]\s*$/.test(c.text)) sounds.push({ startMs: c.startMs, endMs: c.endMs, text: c.text.trim() });
-    else captions.push(c);
-  }
+  const { words, sounds } = cleanSpeech(output.transcription);
+  output.transcription = words;
+  const captions: Caption[] = toCaptions({ whisperCppOutput: output }).captions.filter((c) => c.text.trim() !== "");
   return { captions, sounds };
 }
 
+// libass reads "\\N" as a line break too; a zero-width space after a typed
+// backslash keeps it from forming "\N", "\n" or "\h".
 const escapeAss = (text: string) =>
-  text.replace(/\\/g, "\\\\").replace(/[{}]/g, "").replace(/\n/g, " ");
+  text.replace(/\\/g, "\\\u200b").replace(/[{}]/g, "").replace(/\n/g, " ");
 
 const assTime = (ms: number) => {
   const cs = Math.max(0, Math.round(ms / 10));
@@ -204,6 +267,75 @@ const assTime = (ms: number) => {
   const s = Math.floor(cs / 100) % 60;
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
 };
+
+// Advance widths of Russo One in em, rounded up; other characters count as 0.8.
+const GLYPH_EM = new Map<string, number>(
+  (
+    [
+      [0.25, ".,:;'"],
+      [0.3, " j!"],
+      [0.35, "il()"],
+      [0.4, '"'],
+      [0.45, "Ift1"],
+      [0.5, "гJr-*/_"],
+      [0.55, "зстэcxz+"],
+      [0.6, "авеёкухьaeksvy257?"],
+      [0.65, "ГЕЁЗСТЭбийлнопрчяCEFLTZbdghnopqu3469–«»"],
+      [0.7, "КУХдцъGKSXY08"],
+      [0.75, "АБВИЙЛНОПРЧЬЯABDHNOPQRUV…&#"],
+      [0.8, "ДЦЪмф—@"],
+      [0.85, "ю"],
+      [0.9, "МФжшщыMw%"],
+      [0.95, "m"],
+      [1.0, "ШЫЮW"],
+      [1.05, "ЖЩ"],
+    ] as [number, string][]
+  ).flatMap(([em, chars]) => [...chars].map((c): [string, number] => [c, em])),
+);
+const emWidth = (text: string) => [...text].reduce((sum, c) => sum + (GLYPH_EM.get(c) ?? 0.8), 0);
+
+// Text, outline included, stays this far from both edges of the frame.
+const FIT_W = OUT_W - 60;
+
+// Breaks words into at most `maxLines` lines of about equal width, the fewest
+// that fit in `maxW` px; when even the most lines don't fit, the letters get
+// smaller (scale < 1). ASS font size is the line height, which for Russo One
+// is 1.2 em, so an em is 0.83 of it; widths also allow for a highlighted word
+// that grows by `grow` and, unless `pop` is 1, the 6% pop-in of the phrase.
+function breakLines(words: string[], size: number, maxW: number, maxLines: number, spacing = 0, grow = 0, pop = 1.06) {
+  const width = (ws: string[]) => {
+    const text = ws.join(" ");
+    return (emWidth(text) + grow * Math.max(0, ...ws.map(emWidth))) * size * 0.83 * pop + text.length * spacing;
+  };
+  const n = words.length;
+  let lines: string[][] = [words];
+  for (let k = 1; k <= Math.max(1, Math.min(maxLines, n)); k++) {
+    // best[m][j]: the narrowest widest line when the first j words take m lines.
+    const best = Array.from({ length: k + 1 }, () => new Array<number>(n + 1).fill(Infinity));
+    const cut = Array.from({ length: k + 1 }, () => new Array<number>(n + 1).fill(0));
+    best[0][0] = 0;
+    for (let m = 1; m <= k; m++) {
+      for (let j = m; j <= n; j++) {
+        for (let i = m - 1; i < j; i++) {
+          const v = Math.max(best[m - 1][i], width(words.slice(i, j)));
+          if (v < best[m][j]) {
+            best[m][j] = v;
+            cut[m][j] = i;
+          }
+        }
+      }
+    }
+    lines = [];
+    for (let m = k, j = n; m > 0; m--) {
+      lines.unshift(words.slice(cut[m][j], j));
+      j = cut[m][j];
+    }
+    if (best[k][n] <= maxW) return { lines, scale: 1 };
+  }
+  return { lines, scale: maxW / Math.max(...lines.map(width)) };
+}
+
+const fontTag = (size: number, scale: number) => (scale < 1 ? `\\fs${Math.floor(size * scale)}` : "");
 
 export type Sentence = { text: string; startMs: number; endMs: number };
 
@@ -314,27 +446,35 @@ export function captionsToAss(
   },
 ) {
   // Each phrase pops in slightly bigger than it settles.
-  const pop = "{\\fscx88\\fscy88\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)}";
+  const pop = (size = "") => `{\\fscx88\\fscy88\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)${size}}`;
   const lines: string[] = [];
   const highlight = opts.highlight !== false;
   const style = opts.titleStyle ?? "plate";
   const HIGHLIGHT = highlightTag(style === "yellow" ? "&H0000E5FF&" : DUO_GREEN);
+  // WrapStyle 2 never wraps, so a page too wide for the frame gets its own
+  // line break (two lines at most) and, if that is not enough, smaller letters.
+  const captionOutline = Math.max(4, Math.round(opts.fontSize / 10));
   // Shorter pages with highlighting: two or three words at a time, in
   // capitals as on clip channels.
   for (const page of captionPages(captions, highlight ? 22 : 30)) {
+    const shown = page.words.map((w) => (highlight ? w.text.trim().toUpperCase() : w.text.trim()));
+    const { lines: rows, scale } = breakLines(shown, opts.fontSize, FIT_W - 2 * captionOutline, 2, 1, highlight ? 0.12 : 0, highlight ? 1 : 1.06);
+    const size = fontTag(opts.fontSize, scale);
+    // Index of the first word of each line after the first.
+    const breaks = new Set(rows.slice(0, -1).map((_, r) => rows.slice(0, r + 1).reduce((n, row) => n + row.length, 0)));
+    const joined = (parts: string[]) => parts.map((w, k) => (k === 0 ? w : breaks.has(k) ? `\\N${w}` : ` ${w}`)).join("");
     if (!highlight) {
-      lines.push(`Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop}${escapeAss(page.text)}`);
+      lines.push(`Dialogue: 0,${assTime(page.startMs)},${assTime(page.endMs)},Caption,,0,0,0,,${pop(size)}${joined(shown.map(escapeAss))}`);
       continue;
     }
+    const normal = scale < 1 ? `{\\r${size}}` : NORMAL;
     page.words.forEach((word, j) => {
       const start = j === 0 ? page.startMs : word.startMs;
       const end = j + 1 < page.words.length ? page.words[j + 1].startMs : page.endMs;
       if (end <= start) return;
-      const text = page.words
-        .map((w) => escapeAss(w.text.trim().toUpperCase()))
-        .map((w, k) => (k === j ? `${HIGHLIGHT}${w}${NORMAL}` : w))
-        .join(" ");
-      lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,${j === 0 ? pop : ""}${text}`);
+      const text = joined(shown.map(escapeAss).map((w, k) => (k === j ? `${HIGHLIGHT}${w}${normal}` : w)));
+      const prefix = j === 0 ? pop(size) : size ? `{${size}}` : "";
+      lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,${prefix}${text}`);
     });
   }
   const titleSize = Math.round(opts.fontSize * 1.3);
@@ -377,10 +517,11 @@ export function captionsToAss(
     } else {
       // One quick pop at the start, then it stays still: movement all clip long distracts.
       const pos = `\\an5\\pos(${OUT_W / 2},${opts.titleY})`;
-      // A long title gets smaller letters so it stays within three lines.
-      const size = opts.title.length > 26 ? `\\fs${Math.round(titleSize * Math.max(0.7, 26 / opts.title.length))}` : "";
+      // At most three lines, broken between words; a long title also gets smaller letters.
+      const { lines: rows, scale } = breakLines(opts.title.replace(/[{}]/g, "").trim().split(/\s+/), titleSize, FIT_W - 2 * Math.round(titleSize / 11), 3);
+      const size = fontTag(titleSize, scale);
       lines.unshift(
-        `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${size}${spring}}${escapeAss(opts.title)}`,
+        `Dialogue: 1,${assTime(0)},${assTime(opts.durationMs)},Title,,0,0,0,,{${pos}${size}${spring}}${rows.map((row) => escapeAss(row.join(" "))).join("\\N")}`,
       );
     }
   }
