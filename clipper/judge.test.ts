@@ -141,3 +141,69 @@ test("a model that is off or down leaves the rules alone, and the panel says why
   assert.equal(status.ok, false);
   assert.equal(pickModel("x", []), null);
 });
+
+async function editFrom(reply: string, extra: Partial<typeof window> = {}) {
+  const fake = await fakeModel(reply, ["model-a"]);
+  const lines: string[] = [];
+  try {
+    const edit = await aiEdit({ ...window, ...extra, ai: { enabled: true, engine: "lmstudio", url: fake.url, model: "model-a" }, log: (m) => lines.push(m) });
+    return { edit, lines };
+  } finally {
+    fake.close();
+  }
+}
+
+test("a reply that is not perfectly clean is still read: fences, braces in the text, comma decimals, N/10, swapped bounds", async () => {
+  const fenced = await editFrom('```json\n{"start": 19, "end": 47, "score": 8, "title": "Упал в яму", "why": "{смешно}"}\n```\nНадеюсь, {это} поможет!');
+  assert.equal(fenced.edit?.score, 8);
+  assert.equal(fenced.edit?.startMs, 19_800);
+  assert.equal(fenced.edit?.title, "УПАЛ В ЯМУ");
+  assert.equal(fenced.edit?.why, "{смешно}");
+  assert.equal((await editFrom('Смотрите {вот}: {"start": 19, "end": 47, "score": "8,5"}')).edit?.score, 8.5);
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": 7,5, "why": "x"}')).edit?.score, 7.5);
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": "8/10"}')).edit?.score, 8);
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": 9}')).edit?.score, 9);
+  const swapped = await editFrom('{"start": 47, "end": 19, "score": 6}');
+  assert.equal(swapped.edit?.startMs, 19_800);
+  assert.equal(swapped.edit?.endMs, 47_000);
+});
+
+test("a missing or unusable bound drops the whole edit instead of becoming 0", async () => {
+  for (const reply of [
+    '{"start": null, "end": 40, "score": 7}',
+    '{"end": 40, "score": 7}',
+    '{"start": "скоро", "end": 40, "score": 7}',
+    '{"start": 19, "end": 47, "score": null}',
+    '{"start": 19, "end": 47}',
+    '{"start": 30, "end": 30, "score": 7}',
+    '{"start": 100, "end": 130, "score": 7}',
+  ]) {
+    const { edit, lines } = await editFrom(reply);
+    assert.equal(edit, null, reply);
+    assert.match(lines[0], /нейросеть не смонтировала момент/);
+  }
+});
+
+test("the model's clip is never shorter than the minimum while the recording is long enough", async () => {
+  const whole = { windowMs: 65_000, captions: [] as Caption[], peakMs: 50_000 };
+  // Asked for the last four seconds: the missing time goes in front.
+  const end = await editFrom('{"start": 61, "end": 65, "score": 6}', whole);
+  assert.deepEqual([end.edit?.startMs, end.edit?.endMs], [50_000, 65_000]);
+  // Near the start of the recording the missing time goes after.
+  const begin = await editFrom('{"start": 0, "end": 3, "score": 6}', whole);
+  assert.deepEqual([begin.edit?.startMs, begin.edit?.endMs], [0, 15_000]);
+  const middle = await editFrom('{"start": 30, "end": 35, "score": 6}', whole);
+  assert.deepEqual([middle.edit?.startMs, middle.edit?.endMs], [25_000, 40_000]);
+  // Past the end of the recording is not a clip at all; an end past it is cut off.
+  const over = await editFrom('{"start": 60, "end": 90, "score": 6}', whole);
+  assert.deepEqual([over.edit?.startMs, over.edit?.endMs], [50_000, 65_000]);
+  // Too long: cut to the maximum.
+  const long = await editFrom('{"start": 0, "end": 65, "score": 6}', { ...whole, maxSeconds: 30 });
+  assert.equal((long.edit?.endMs ?? 0) - (long.edit?.startMs ?? 0), 30_000);
+});
+
+test("seconds written as milliseconds are read as milliseconds", async () => {
+  const { edit } = await editFrom('{"start": 10000, "end": 40000, "score": 7}');
+  assert.equal(edit?.startMs, 10_000);
+  assert.ok(edit && edit.endMs >= 40_000 && edit.endMs <= 40_500, String(edit?.endMs));
+});
