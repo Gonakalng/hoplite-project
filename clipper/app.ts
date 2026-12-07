@@ -19,7 +19,7 @@ import { HighlightDetector, type Trigger } from "./detector.ts";
 import { pickBest } from "./judge.ts";
 import { localStatus } from "./llm.ts";
 import { stopBuiltin } from "./builtin-llm.ts";
-import { meanVolume, Recorder } from "./recorder.ts";
+import { meanVolume, Recorder, sleep } from "./recorder.ts";
 import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
 import { tiktokConnected, uploadToTiktok } from "./tiktok.ts";
@@ -53,13 +53,25 @@ class ChannelRunner {
     this.detector = new HighlightDetector(config.detector, config.segmentSeconds);
     // Recording settings are common to all channels, read live from app.config.
     this.recorder = new Recorder(channel.url, this.dir, tools, app.config, this.log, (segment) => {
+      if (segment.session !== this.lastSession) {
+        this.detector.startSession(this.lastSession === 0 ? Infinity : Math.max(0, segment.wallStart - this.lastSegmentEnd));
+        this.lastSession = segment.session;
+      }
+      this.lastSegmentEnd = segment.wallEnd;
       // Loudness also guides the smart edit, so it's measured for that too.
       const { detector, clip } = this.config;
       if (!detector.audio.enabled && !clip.smartCut) return;
-      meanVolume(tools.ffmpeg, segment.file).then((db) => {
-        const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
-        if (trigger) void this.clip(trigger);
-      });
+      meanVolume(tools.ffmpeg, segment.file).then(
+        (db) => {
+          const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
+          if (trigger) this.clip(trigger);
+        },
+        (error) => {
+          if (this.volumeFailed) return;
+          this.volumeFailed = true;
+          this.log(`не удалось измерить громкость: ${(error as Error).message}`);
+        },
+      );
     });
 
     const { signal } = this.controller;
@@ -69,9 +81,10 @@ class ChannelRunner {
     if (login) {
       watchTwitchChat(login, (text, at, user) => this.detector.addChatMessage(text, at, user), this.log, signal);
       const timer = setInterval(() => {
+        this.detector.trimChat(Date.now());
         if (!this.recorder.live) return;
         const trigger = this.detector.tickChat(Date.now());
-        if (trigger) void this.clip(trigger);
+        if (trigger) this.clip(trigger);
       }, 1000);
       signal.addEventListener("abort", () => clearInterval(timer));
     }
@@ -79,8 +92,15 @@ class ChannelRunner {
       if (Date.now() - this.roundStarted >= this.config.select.roundMinutes * 60_000) this.endRound();
     }, 30_000);
     signal.addEventListener("abort", () => clearInterval(round));
-    void this.recorder.run(signal);
+    this.recorderDone = this.recorder.run(signal);
   }
+
+  private lastSession = 0;
+  private lastSegmentEnd = 0;
+  private volumeFailed = false;
+  private recorderDone: Promise<void>;
+  private stopping = false;
+  private stopped: Promise<void> | null = null;
 
   log = (message: string) => this.app.log(this.name, message);
 
@@ -90,12 +110,24 @@ class ChannelRunner {
     return channelConfig(this.app.config, this.app.config.channels.find((c) => channelName(c) === this.name));
   }
 
+  // Settles when the clip being made is done, its round is closed and the
+  // buffer folder is gone.
   stop() {
+    if (this.stopped) return this.stopped;
+    this.stopping = true;
     this.controller.abort();
-    // What was collected so far still gets its round.
-    this.endRound();
-    // Give ffmpeg a moment to close its files before removing them.
-    setTimeout(() => rmSync(this.dir, { recursive: true, force: true }), 3000);
+    const dropped = this.waiting.splice(0);
+    for (const item of dropped) item.release();
+    if (dropped.length) this.log(`остановлен: не вырезаю моменты из очереди (${dropped.length})`);
+    this.stopped = (async () => {
+      await this.working;
+      // What was collected so far still gets its round.
+      this.endRound();
+      // Give ffmpeg a moment to close its files before removing them.
+      await Promise.race([this.recorderDone, new Promise((r) => setTimeout(r, 10_000).unref())]);
+      rmSync(this.dir, { recursive: true, force: true });
+    })();
+    return this.stopped;
   }
 
   manual() {
@@ -103,7 +135,7 @@ class ChannelRunner {
       this.log("стрим сейчас не идёт, вырезать нечего");
       return false;
     }
-    void this.clip(this.detector.manual(Date.now()), true);
+    this.clip(this.detector.manual(Date.now()), true);
     return true;
   }
 
