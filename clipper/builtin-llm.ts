@@ -20,6 +20,17 @@ const home = path.join(root, "tools", "llama.cpp");
 const exe = path.join(home, process.platform === "win32" ? "llama-server.exe" : "llama-server");
 const ownModels = path.join(root, "tools", "models");
 
+// Where things are and how long to wait; the tests point these at fakes.
+export const settings = {
+  port: PORT,
+  idleMs: IDLE_MS,
+  startTimeoutMs: 5 * 60_000,
+  home,
+  exe,
+  modelFolders: () => modelFolders(),
+  modelUrl: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+};
+
 function asset() {
   const arm = process.arch === "arm64";
   if (process.platform === "win32") return `llama-${BUILD}-bin-win-vulkan-${arm ? "arm64" : "x64"}.zip`;
@@ -27,7 +38,8 @@ function asset() {
   return `llama-${BUILD}-bin-ubuntu-vulkan-${arm ? "arm64" : "x64"}.tar.gz`;
 }
 
-async function download(url: string, file: string) {
+// The file appears under its name only once it has arrived whole.
+export async function download(url: string, file: string) {
   const response = await fetch(url);
   if (!response.ok || !response.body) throw new Error(`не скачалось ${path.basename(url)}: ${response.status}`);
   const part = `${file}.part`;
@@ -54,7 +66,7 @@ function findFile(dir: string, name: string, depth = 4): string | null {
 }
 
 async function ensureProgram(log: (m: string) => void) {
-  if (existsSync(exe)) return;
+  if (existsSync(settings.exe)) return;
   log("Скачиваю движок нейросети llama.cpp (один раз, около 40 МБ)...");
   const tmp = path.join(root, "tools", "llama-unpack");
   rmSync(tmp, { recursive: true, force: true });
