@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Caption } from "@remotion/captions";
 import { DEFAULT_FOCUS } from "./config.ts";
-import { chatMood, type ChatLine, isSwear, mapTime, maskSwears, pcmFrames, planEdit, storyTitle } from "./story.ts";
+import { aiTitle, chatMood, type ChatLine, isSwear, LAUGH_SOUND, LAUGH_WORD, mapTime, maskSwears, MOODS, pcmFrames, planEdit, storyTitle } from "./story.ts";
 
 function speech(startMs: number, text: string): Caption[] {
   return text.split(" ").map((word, i) => ({
@@ -164,4 +164,138 @@ test("swears are found inside words and masked", () => {
   for (const w of ["блять", "Нахуй!", "пиздец", "заебал", "сука,"]) assert.ok(isSwear(w), w);
   for (const w of ["небо", "страхуй", "скука", "ребята", "употребление"]) assert.ok(!isSwear(w), w);
   assert.equal(maskSwears("Я так скажу, хуйня, не отсылка, блять."), "Я так скажу, х****, не отсылка, б****.");
+});
+
+test("more swear forms are masked, innocent look-alikes are not", () => {
+  const swears = ["ебал", "ебало", "ебашить", "ебёт", "хер", "херня", "охерел", "хули", "говно", "нахер", "похер", "заебись", "уебал", "хуйня", "пизда", "бля", "Блядь!"];
+  for (const w of swears) assert.ok(isSwear(w), w);
+  const innocent = [
+    "ребаланс", "хулиган", "Херсон", "херувим", "рубля", "корабля", "употреблять", "оскорблять", "застрахуй", "психует",
+    "мандарин", "команда", "себя", "тебя", "небо", "хлеб", "сугубо", "бляха", "бляха-муха", "бляшка", "ребята", "хербарий",
+  ];
+  for (const w of innocent) assert.ok(!isSwear(w), w);
+  assert.equal(maskSwears("Ну бляха-муха, херня какая-то"), "Ну бляха-муха, х**** какая-то");
+});
+
+const anyMood = (text: string) => Object.values(MOODS).some((re) => re.test(text));
+
+test("chat reaction words match whole words, or the start of a word where a stem is meant", () => {
+  const reactions = [
+    "топ", "ТОП!!!", "это топ", "ору", "оруу", "ахахах", "ахахаха", "хахах", "пхаха", "ха-ха-ха", "rip", "RIP", "изи", "ИЗИИ", "ez", "gg", "GG WP", "гг", "кринжатина", "красавчик", "легенда",
+    "сильно", "F", "press F", "чтоо", "жесть", "wtf", "омг", "??", "pog", "POGGERS", "вау", "wow", "позорище", "провал", "офигеть", "lol", "kekw", "кек", "🔥", "😂", "💀",
+  ];
+  for (const text of reactions) assert.ok(anyMood(text), text);
+  const ordinary = [
+    "стоп", "топор", "оружие", "которую", "Бахамы", "script", "скрипт", "trip", "физика", "изик", "frozen", "погода", "кекс", "привет", "что ты делаешь", "почто", "ничто",
+    "кто пофиксил", "ремонт", "охота", "красный", "сильвер", "ahead", "wowza",
+  ];
+  for (const text of ordinary) assert.ok(!anyMood(text), text);
+  assert.ok(MOODS.laugh.test("ахахах") && MOODS.hype.test("топ") && MOODS.fail.test("RIP") && MOODS.shock.test("чтоо"));
+  // "сильн" is a stem, so "сильно ли" counts as hype.
+  assert.ok(MOODS.hype.test("сильно ли"));
+});
+
+test("laughter in speech and in sound marks is found only as such", () => {
+  for (const w of ["ахахах", "хахах", "пхаха", "хыхыхы", "хи-хи", "хехе", "пфф", "ха-ха"]) assert.ok(LAUGH_WORD.test(w), w);
+  for (const w of ["хахаль", "пфизер", "хихикать", "ахов", "ага", "привет"]) assert.ok(!LAUGH_WORD.test(w), w);
+  for (const s of ["(смеётся)", "(громкий смех)", "[Смеются]", "*хохот*", "*хихи*", "[laughter]"]) assert.ok(LAUGH_SOUND.test(s), s);
+  for (const s of ["(усмехается)", "[музыка]", "(кричит)"]) assert.ok(!LAUGH_SOUND.test(s), s);
+});
+
+test("with smart cut off the clip still respects the maximum length, around the moment", () => {
+  // The default window: 45 s before the trigger and 20 s after.
+  const chat = chatBurst(65_000, 45_000, "ахахах");
+  const plan = planEdit({ windowMs: 65_000, atMs: 45_000, captions: [], chat, loudness: [], maxSeconds: 60, smart: false });
+  assert.ok(plan.endMs - plan.startMs <= 60_000, `${plan.startMs}-${plan.endMs}`);
+  assert.deepEqual(plan.keep, [[plan.startMs, plan.endMs]]);
+  assert.ok(plan.peakMs - plan.startMs >= 10_000 && plan.endMs - plan.peakMs >= 5_000, `${plan.startMs}-${plan.peakMs}-${plan.endMs}`);
+  const late = planEdit({ windowMs: 65_000, atMs: 61_000, captions: [], chat: chatBurst(65_000, 59_000, "ахахах"), loudness: [], maxSeconds: 30, smart: false });
+  assert.equal(late.endMs - late.startMs, 30_000);
+  assert.ok(late.startMs <= late.peakMs && late.peakMs <= late.endMs && late.endMs <= 65_000, JSON.stringify(late));
+});
+
+// Small deterministic generator: the same cases on every run.
+function random(seed: number) {
+  let s = seed;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test("whatever the maximum length, the peak and its reaction fit in the clip", () => {
+  for (const max of [10, 15, 30, 60]) {
+    const rnd = random(max);
+    const between = (a: number, b: number) => a + rnd() * (b - a);
+    for (let k = 0; k < 400; k++) {
+      const windowMs = Math.round(between(35, 80)) * 1000;
+      const captions: Caption[] = [];
+      for (let t = between(0, 5000); t < windowMs - 1000; t += between(300, 7000)) captions.push(...speech(Math.round(t), "ну вот это да нет".split(" ").slice(0, 1 + Math.floor(rnd() * 5)).join(" ")));
+      const burst = between(5000, windowMs - 3000);
+      const chat = rnd() < 0.7 ? chatBurst(windowMs, burst, rnd() < 0.5 ? "ахахах" : "вау", 10 + Math.floor(rnd() * 30)) : [];
+      const loudness = Array.from({ length: Math.floor(windowMs / 2000) }, (_, i) => ({ atMs: i * 2000, db: -30 + rnd() * 25 }));
+      const atMs = Math.round(between(3000, windowMs - 1000));
+      const minSeconds = Math.min(15, max);
+      const plan = planEdit({ windowMs, atMs, captions, chat, loudness, minSeconds, maxSeconds: max, smart: true });
+      const note = `max ${max} case ${k}: ${JSON.stringify([plan.startMs, plan.peakMs, plan.endMs])}`;
+      assert.ok(plan.startMs >= 0 && plan.startMs <= plan.peakMs, note);
+      if (windowMs >= plan.peakMs + 2000) assert.ok(plan.peakMs + 2000 <= plan.endMs, note);
+      assert.ok(plan.endMs <= windowMs && plan.endMs - plan.startMs <= max * 1000, note);
+      let end = plan.startMs;
+      let kept = 0;
+      for (const [a, b] of plan.keep) {
+        assert.ok(a >= end && b > a && b <= plan.endMs, `${note} keep ${JSON.stringify(plan.keep)}`);
+        end = b;
+        kept += b - a;
+      }
+      if (plan.endMs - plan.startMs >= minSeconds * 1000) assert.ok(kept >= minSeconds * 1000, `${note} kept ${kept}`);
+      for (const w of captions) {
+        if (w.startMs >= plan.startMs && w.endMs <= plan.endMs) assert.ok(plan.keep.some(([a, b]) => w.startMs < b && w.endMs > a), `${note} lost a word at ${w.startMs}`);
+      }
+    }
+  }
+});
+
+test("cutting pauses never leaves less than the shortest length, longest pauses first", () => {
+  // Words five seconds apart: every gap is dead air.
+  const captions = [2000, 7000, 12000, 17000, 22000, 27000, 32000, 36000].flatMap((t) => speech(t, "да"));
+  const plan = planEdit({ windowMs: 40_000, atMs: 20_000, captions, chat: [], loudness: [], minSeconds: 15, maxSeconds: 60, smart: true });
+  const kept = plan.keep.reduce((sum, [a, b]) => sum + b - a, 0);
+  assert.ok(plan.keep.length >= 2, JSON.stringify(plan.keep));
+  assert.ok(kept >= 15_000, `kept ${kept} of ${plan.endMs - plan.startMs}: ${JSON.stringify(plan.keep)}`);
+  for (const w of captions) assert.ok(plan.keep.some(([a, b]) => w.startMs < b && w.endMs > a), `word at ${w.startMs}`);
+});
+
+test("a short word after a pause is not lost with its short piece", () => {
+  const captions: Caption[] = [...speech(10_000, "раз два"), { text: " да", startMs: 29_900, endMs: 30_000, timestampMs: null, confidence: 1 }];
+  const plan = planEdit({ windowMs: 40_000, atMs: 12_000, captions, chat: [], loudness: [], minSeconds: 5, maxSeconds: 60, smart: true, bounds: [10_000, 30_000] });
+  assert.deepEqual(plan.keep.at(-1), [29_750, 30_000], JSON.stringify(plan.keep));
+});
+
+// A stand-in for the model's OpenAI-style server.
+async function fakeModel(reply: string) {
+  const { createServer } = await import("node:http");
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url?.endsWith("/models")) {
+      res.end(JSON.stringify({ data: [{ id: "qwen" }] }));
+      return;
+    }
+    req.resume();
+    req.on("end", () => res.end(JSON.stringify({ choices: [{ message: { content: reply } }] })));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, close: () => server.close() };
+}
+
+test("a model reply that starts with a blank line still gives a title", async () => {
+  const fake = await fakeModel("\n\n«Прыгнул в яму»\nпочему так");
+  try {
+    const title = await aiTitle({ captions: speech(1000, "смотрите что будет"), chat: [], peakMs: 3000, language: "ru", ai: { enabled: true, engine: "lmstudio", url: fake.url, model: "qwen" } });
+    assert.equal(title, "ПРЫГНУЛ В ЯМУ");
+  } finally {
+    fake.close();
+  }
 });
