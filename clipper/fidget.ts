@@ -3,6 +3,8 @@
 // gap the ring shatters and the ball is free to hit the next one; once the
 // last ring is gone a fresh set appears. Drawn in plain JS and piped to ffmpeg.
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+import path from "node:path";
 
 export const FIDGET_STYLES = ["random", "neon", "rainbow", "pastel", "fire", "ocean", "candy"] as const;
 export type FidgetStyle = (typeof FIDGET_STYLES)[number];
@@ -348,17 +350,48 @@ export async function renderFidget(opts: {
   );
   let stderr = "";
   ff.stderr.on("data", (d) => (stderr = (stderr + d).slice(-2000)));
-  const done = new Promise<void>((resolve, reject) => {
-    ff.on("error", reject);
-    ff.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg (анимация) завершился с кодом ${code}: ${stderr.trim()}`))));
+  // A dead ffmpeg closes the pipe: the write error is expected, the exit code
+  // below carries the cause.
+  ff.stdin.on("error", () => {});
+  let exited = false;
+  let failure: Error | null = null;
+  // Never rejects, so nobody can miss it while the frames are still drawn.
+  const done = new Promise<void>((resolve) => {
+    ff.on("error", (error) => {
+      exited = true;
+      failure ??= error;
+      resolve();
+    });
+    ff.on("close", (code) => {
+      exited = true;
+      if (code !== 0) failure ??= new Error(`ffmpeg (анимация) завершился с кодом ${code}: ${stderr.trim()}`);
+      resolve();
+    });
   });
-  const frames = Math.ceil(opts.seconds * fps);
-  for (let f = 0; f < frames; f++) {
-    const at = opts.timeAt ? opts.timeAt(f / fps) : f / fps;
-    sim.advanceTo(Math.max(sim.time, at));
-    drawFrame(canvas, sim, palette);
-    if (!ff.stdin.write(Buffer.from(canvas.px))) await new Promise((r) => ff.stdin.once("drain", r));
+  const timer = setTimeout(() => {
+    failure ??= new Error("ffmpeg (анимация) не ответил за 10 мин и был остановлен");
+    ff.kill("SIGKILL");
+  }, 10 * 60_000);
+  const file = path.resolve(opts.cwd, opts.out);
+  try {
+    const frames = Math.ceil(opts.seconds * fps);
+    for (let f = 0; f < frames && !exited; f++) {
+      const at = opts.timeAt ? opts.timeAt(f / fps) : f / fps;
+      sim.advanceTo(Math.max(sim.time, at));
+      drawFrame(canvas, sim, palette);
+      if (!ff.stdin.write(Buffer.from(canvas.px)) && !exited) {
+        await Promise.race([new Promise((r) => ff.stdin.once("drain", r)), done]);
+      }
+    }
+    ff.stdin.end();
+    await done;
+    if (failure) throw failure;
+  } catch (error) {
+    ff.kill("SIGKILL");
+    await done;
+    rmSync(file, { force: true });
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  ff.stdin.end();
-  await done;
 }
