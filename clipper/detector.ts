@@ -174,12 +174,17 @@ export class HighlightDetector {
     return { at: now, reason: "вручную" };
   }
 
-  // A moment someone else noticed (viewers clipped it), reported a while
-  // after it happened. Not a new one when it is within the cooldown of a
-  // moment already taken, before or after it.
-  external(at: number, reason: string): Trigger | null {
+  // Whether a moment within the cooldown of `at`, before or after it, was
+  // already taken.
+  isTaken(at: number) {
     const cooldown = this.opts.cooldownSeconds * 1000;
-    if (this.taken.some((t) => Math.abs(at - t) < cooldown)) return null;
+    return this.taken.some((t) => Math.abs(at - t) < cooldown);
+  }
+
+  // A moment someone else noticed (viewers clipped it), reported a while
+  // after it happened: new only when none was taken around it.
+  external(at: number, reason: string): Trigger | null {
+    if (this.isTaken(at)) return null;
     this.take(at);
     return { at, reason, past: true };
   }
