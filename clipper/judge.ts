@@ -102,6 +102,25 @@ export function pickBest<T extends Candidate>(candidates: T[], best: number, min
 
 export type AiEdit = { startMs: number; endMs: number; score: number; title: string | null; why: string };
 
+// A comma left before a closing brace or bracket, a slip small models make;
+// commas inside strings stay.
+function withoutTrailingCommas(text: string) {
+  let out = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      out += c;
+      if (c === "\\" && i + 1 < text.length) out += text[++i];
+      else if (c === '"') quoted = false;
+    } else if (c === '"') {
+      quoted = true;
+      out += c;
+    } else if (c !== "," || !/^\s*[}\]]/.test(text.slice(i + 1))) out += c;
+  }
+  return out;
+}
+
 // The first JSON object in a reply that parses, whatever text surrounds it
 // (a fence, a polite closing with braces of its own).
 function jsonObject(text: string): Record<string, unknown> | null {
@@ -118,7 +137,9 @@ function jsonObject(text: string): Record<string, unknown> | null {
       else if (c === "}" && --depth === 0) {
         const candidate = text.slice(from, i + 1);
         // A bare comma decimal ("score": 8,5) is not JSON; read it as 8.5.
-        for (const source of [candidate, candidate.replace(/(:\s*)(\d+),(\d+)(?=\s*[,}])/g, "$1$2.$3")]) {
+        const decimals = (s: string) => s.replace(/(:\s*)(\d+),(\d+)(?=\s*[,}])/g, "$1$2.$3");
+        const trimmed = withoutTrailingCommas(candidate);
+        for (const source of [candidate, decimals(candidate), trimmed, decimals(trimmed)]) {
           try {
             const value: unknown = JSON.parse(source);
             if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
@@ -133,11 +154,14 @@ function jsonObject(text: string): Record<string, unknown> | null {
   return null;
 }
 
-// A number as a model writes it: 8.5, "8,5", and with `ratio` also "8/10".
+// A number as a model writes it: 8.5, "8,5", with `ratio` also "8/10" and
+// "8 из 10", and without it a time as "0:19" (minutes:seconds).
 function toNumber(value: unknown, ratio = false): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value !== "string") return null;
-  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(?:\/\s*(\d+(?:[.,]\d+)?))?\s*$/.exec(value);
+  const time = !ratio && /^\s*(\d{1,3}):([0-5]\d)(?:[.,](\d+))?\s*$/.exec(value);
+  if (time) return Number(time[1]) * 60 + Number(`${time[2]}.${time[3] ?? 0}`);
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(?:(?:\/|из)\s*(\d+(?:[.,]\d+)?))?\s*$/i.exec(value);
   if (!m || (m[2] && !ratio)) return null;
   const a = Number(m[1].replace(",", "."));
   if (!m[2]) return a;
