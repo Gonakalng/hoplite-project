@@ -4,13 +4,40 @@
 // Each part is encoded on its own with identical settings and the parts are
 // joined without re-encoding: one filter graph with several parts holds the
 // whole clip in memory while the first part plays (gigabytes at 1080x1920).
-import { rmSync, writeFileSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { OUT_H, OUT_W } from "./layout.ts";
 import { mapTime } from "./story.ts";
 import { run } from "./tools.ts";
 
 const isVideo = (file: string) => /\.(mp4|webm|mov)$/i.test(file);
+
+// Cleanup must never fail a clip that is done: on Windows an antivirus holding
+// the file makes the delete throw EBUSY or EPERM.
+export function removeQuietly(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // A leftover; sweepLeftovers takes it at the next start.
+  }
+}
+
+// Parts of a clip being finished: `.<clip>.banner.mp4`, `.<clip>.main.mp4`, `.<clip>.parts.txt`.
+const LEFTOVER = /^\..+\.(?:banner\.mp4|main\.mp4|parts\.txt)$/;
+
+// Closing the program mid-clip leaves those parts behind. Call it at start-up,
+// when no clip is being finished.
+export function sweepLeftovers(clipsDir: string): void {
+  let entries;
+  try {
+    entries = readdirSync(clipsDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isFile() && LEFTOVER.test(entry.name)) removeQuietly(path.join(clipsDir, entry.name));
+  }
+}
 
 // Nothing here may run forever: a hung ffmpeg would keep a channel on "making a clip".
 export const PROBE_MS = 60_000;
@@ -156,9 +183,9 @@ export async function finishClip(opts: {
     if (!done.video || !done.audio || !(done.seconds > mainLen - 0.5)) throw new Error("склеенный клип получился неполным");
     return done.seconds;
   } catch (error) {
-    rmSync(opts.out, { force: true });
+    removeQuietly(opts.out);
     throw error;
   } finally {
-    for (const p of parts) rmSync(p, { force: true });
+    for (const p of parts) removeQuietly(p);
   }
 }

@@ -190,6 +190,105 @@ test("repairing speech recognition keeps the downloaded models", async () => {
   }
 });
 
+test("a model cut short by a closed window is deleted and downloaded again, once", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "whisper-"));
+  const file = path.join(dir, "ggml-tiny.bin");
+  const logs: string[] = [];
+  try {
+    writeFileSync(file, "cut short");
+    let calls = 0;
+    // The first call is the real Remotion check, so its message is what the fix matches.
+    const done = await downloadModel("tiny", {
+      folder: dir,
+      log: (m) => logs.push(m),
+      download: (o) => (calls++ === 0 ? downloadWhisperModel(o) : Promise.resolve({ alreadyExisted: false })),
+    });
+    assert.deepEqual(done, { alreadyExisted: false });
+    assert.equal(calls, 2);
+    assert.ok(!existsSync(file), "the short file is gone");
+    assert.equal(logs.length, 1);
+
+    // Still failing the same way after the retry: reported, not repeated forever.
+    calls = 0;
+    const size = `Model tiny already exists at ${file}, but the size is 9 bytes (expected 77691713 bytes). Delete ${file} and try again.`;
+    await assert.rejects(
+      downloadModel("tiny", { folder: dir, log: () => {}, download: async () => (calls++, Promise.reject(new Error(size))) }),
+      /already exists/,
+    );
+    assert.equal(calls, 2);
+
+    // Other failures, and a model that is whole, are left alone.
+    writeFileSync(file, "whole");
+    calls = 0;
+    await assert.rejects(downloadModel("tiny", { folder: dir, download: async () => (calls++, Promise.reject(new Error("нет сети"))) }), /нет сети/);
+    assert.deepEqual(await downloadModel("tiny", { folder: dir, download: async () => (calls++, { alreadyExisted: true }) }), { alreadyExisted: true });
+    assert.equal(calls, 2);
+    assert.ok(existsSync(file));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the speech recognition deadline grows with the audio", () => {
+  assert.equal(whisperDeadlineMs(1), 3 * 60_000);
+  assert.equal(whisperDeadlineMs(90), 12 * 60_000);
+});
+
+test("transcriptions run one at a time and a failed one doesn't stop the line", async () => {
+  const turn = oneAtATime();
+  const order: string[] = [];
+  const job = (name: string, ms: number, fail = false) =>
+    turn(async () => {
+      order.push(`start ${name}`);
+      await new Promise((r) => setTimeout(r, ms));
+      order.push(`end ${name}`);
+      if (fail) throw new Error(name);
+      return name;
+    });
+  const results = await Promise.allSettled([job("a", 40, true), job("b", 10), job("c", 0)]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ["rejected", "fulfilled", "fulfilled"],
+  );
+  assert.deepEqual(order, ["start a", "end a", "start b", "end b", "start c", "end c"]);
+});
+
+test("a whisper that hangs is stopped at the deadline: no crash, no leftover process, the line moves on", { skip: process.platform === "win32" && "needs a shell script" }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "whisper-"));
+  try {
+    writeFileSync(path.join(dir, "main"), `#!/bin/sh\necho $$ > "${dir}/pid"\nexec sleep 60\n`, { mode: 0o755 });
+    writeFileSync(path.join(dir, "ggml-small.bin"), "model");
+    const wav = path.join(dir, "a.wav");
+    writeFileSync(wav, Buffer.alloc(44));
+    const spawn = childProcess.spawn;
+    const started = Date.now();
+    await assert.rejects(
+      withDeadline(path.join(dir, "main"), 600, () =>
+        transcribe({ inputPath: wav, whisperPath: dir, whisperCppVersion: "1.5.5", model: "small", modelFolder: dir, tokenLevelTimestamps: true, printOutput: false }),
+      ),
+      /не закончилось за 0 мин и было остановлено/,
+    );
+    assert.ok(Date.now() - started < 10_000);
+    assert.equal(childProcess.spawn, spawn, "spawn is put back");
+    const pid = Number(readFileSync(path.join(dir, "pid"), "utf8"));
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i++) {
+      try {
+        process.kill(pid, 0);
+        await new Promise((r) => setTimeout(r, 100));
+      } catch {
+        alive = false;
+      }
+    }
+    assert.ok(!alive, `whisper process ${pid} is still running`);
+    // The same wrapper hands back a normal result and an ordinary failure untouched.
+    assert.equal(await withDeadline(path.join(dir, "main"), 5000, async () => "done"), "done");
+    await assert.rejects(withDeadline(path.join(dir, "main"), 5000, async () => Promise.reject(new Error("обычная ошибка"))), /обычная ошибка/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const rows = (ass: string, style: string) => [...ass.matchAll(new RegExp(`${style},,0,0,0,,(.*)\\n`, "g"))].map((m) => m[1]);
 const wide = (n: number, word: string) => Array(n).fill(word).join(" ");
 
