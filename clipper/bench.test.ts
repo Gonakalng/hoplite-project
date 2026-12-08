@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { type Bench, benchAi, benchEncode, benchSummary, capacity, loadBench, sampleWindow, saveBench, speechSample } from "./bench.ts";
+import { type Bench, benchAi, benchEncode, benchSummary, capacity, keepRecordingRate, loadBench, sampleWindow, saveBench, speechSample } from "./bench.ts";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
 const ffmpeg = { skip: !hasFfmpeg, timeout: 120_000 };
@@ -95,6 +95,55 @@ test("a measurement is kept between starts", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("a measurement file that benchSummary can't read is treated as no measurement", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "bench-"));
+  try {
+    const write = (value: unknown) => writeFileSync(path.join(dir, "bench.json"), typeof value === "string" ? value : JSON.stringify(value));
+    const without = (key: keyof Bench) => {
+      const copy: Partial<Bench> = bench();
+      delete copy[key];
+      return copy;
+    };
+    for (const broken of [
+      without("whisper"),
+      without("encode"),
+      without("ai"),
+      without("disturbed"),
+      without("recordingGbPerHour"),
+      bench({ whisper: [{ model: "base", speed: "fast" as unknown as number, error: null }] }),
+      { ...bench(), ai: { model: null, error: null } },
+      { ...bench(), encode: "libx264" },
+      { ...bench(), threads: "8" },
+      {},
+      [],
+      null,
+      '{"cpu": "Intel", "thre',
+      "",
+    ]) {
+      write(broken);
+      assert.equal(loadBench(dir), null, JSON.stringify(broken));
+    }
+    // Everything a finished run can hold is accepted, and summarised without throwing.
+    const odd = bench({ whisper: [], encode: [], ai: { model: null, seconds: null, error: "выключена" }, recordingGbPerHour: null, disturbed: true });
+    write(odd);
+    assert.deepEqual(loadBench(dir), odd);
+    assert.ok(benchSummary(loadBench(dir)!).length > 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a run that measured no disk space keeps the number from an earlier run", () => {
+  const none = bench({ recordingGbPerHour: null });
+  assert.equal(keepRecordingRate(none, bench({ recordingGbPerHour: 2.84 })).recordingGbPerHour, 2.84);
+  assert.equal(keepRecordingRate(none, null).recordingGbPerHour, null);
+  assert.equal(keepRecordingRate(none, bench({ recordingGbPerHour: null })).recordingGbPerHour, null);
+  // A fresh measurement wins.
+  assert.equal(keepRecordingRate(bench({ recordingGbPerHour: 1.5 }), bench({ recordingGbPerHour: 2.84 })).recordingGbPerHour, 1.5);
+  // Only that number is carried over.
+  assert.deepEqual(keepRecordingRate(none, bench({ recordingGbPerHour: 2.84, threads: 2 })), bench({ recordingGbPerHour: 2.84 }));
+});
+
 test("the window given to the model is five minutes of speech with times, and chat", () => {
   const { said, chat } = sampleWindow();
   const lines = said.split("\n");
@@ -107,22 +156,42 @@ test("the window given to the model is five minutes of speech with times, and ch
 
 async function fakeModel(reply: string, delayMs = 0) {
   const asked: string[] = [];
+  const systems: string[] = [];
   const server = createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.url?.endsWith("/models")) return void res.end(JSON.stringify({ data: [{ id: "qwen2.5-7b-instruct" }] }));
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      const prompt = JSON.parse(body).messages.at(-1).content as string;
+      const messages = JSON.parse(body).messages as { content: string }[];
+      const prompt = messages.at(-1)!.content;
       asked.push(prompt);
+      systems.push(messages[0].content);
       // Only the window is slow; the warm-up answers at once.
       setTimeout(() => res.end(JSON.stringify({ choices: [{ message: { content: reply } }] })), prompt.includes("Чат:") ? delayMs : 0);
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
-  return { url, asked, close: () => new Promise((r) => server.close(r)) };
+  return { url, asked, systems, close: () => new Promise((r) => server.close(r)) };
 }
+
+test("every timed request starts with a line of its own, so the server's prompt cache can't be reused", async () => {
+  const fake = await fakeModel("[]");
+  try {
+    const ai = { enabled: true, engine: "lmstudio", url: fake.url, model: "x" } as const;
+    await benchAi(ai, { force: false, log: () => {} });
+    await benchAi(ai, { force: false, log: () => {} });
+    // Per run: the warm-up, then the window being timed.
+    assert.equal(fake.systems.length, 4);
+    const [first, second] = [fake.systems[1], fake.systems[3]];
+    assert.match(first, /^Замер \S+\. Ты монтажёр/);
+    assert.match(second, /^Замер \S+\. Ты монтажёр/);
+    assert.notEqual(first.slice(0, 40), second.slice(0, 40));
+  } finally {
+    await fake.close();
+  }
+});
 
 test("the model is timed on the window only, after a warm-up, even when it is off in the settings", async () => {
   const fake = await fakeModel("[]", 400);

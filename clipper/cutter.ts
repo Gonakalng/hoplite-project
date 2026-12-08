@@ -1,9 +1,9 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
 import { type Config, imagesDir } from "./config.ts";
 import { facesInClip, findWebcamFaces, findWebcamRect, findWebcamRectByMotion, mergeRects, motionMap } from "./face.ts";
-import { decodes, ENCODE_MS, finishClip, probe } from "./finish.ts";
+import { decodes, ENCODE_MS, finishClip, probe, removeQuietly } from "./finish.ts";
 import { type AiEdit, aiEdit, combine, judgeMoment, type Judgement, withViewers } from "./judge.ts";
 import { chooseLayout, fidgetLayout, IMAGE_H, type Layout, layoutFilter, OUT_H, OUT_W, titleY } from "./layout.ts";
 import { renderFidget } from "./fidget.ts";
@@ -12,15 +12,6 @@ import type { Segment } from "./recorder.ts";
 import { aiTitle, type AudioFrames, type ChatLine, isSwear, type Loudness, maskSwears, mapTime, pcmFrames, planEdit, type Sound, storyTitle } from "./story.ts";
 import { captionsToAss, fontsDir, transcribeClip, writeAss } from "./subtitles.ts";
 import { run } from "./tools.ts";
-
-// Transcription is CPU-heavy; with several channels clipping at once, running
-// them in parallel only makes every clip slower.
-let whisperQueue: Promise<unknown> = Promise.resolve();
-const queued = <T>(task: () => Promise<T>) => {
-  const result = whisperQueue.then(task);
-  whisperQueue = result.catch(() => undefined);
-  return result;
-};
 
 type Source = {
   ffmpeg: string;
@@ -175,7 +166,8 @@ export async function cutClip(
   },
 ) {
   const { config, log } = opts;
-  const { cwd } = source(opts);
+  const win = source(opts);
+  const { cwd } = win;
   const base = path.basename(opts.out, ".mp4");
   const windowMs = opts.to - opts.from;
   const chat: ChatLine[] = (opts.chat ?? []).map((c) => ({ atMs: c.at - opts.from, text: c.text }));
@@ -193,7 +185,6 @@ export async function cutClip(
     opts.onStage?.("распознаю речь");
     const wav = `${base}.wav`;
     try {
-      const win = source(opts);
       await run(
         opts.ffmpeg,
         ["-hide_banner", "-loglevel", "error", "-y", "-i", win.input, "-vn", "-af", cutStart("a", win.offset, win.duration), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
@@ -201,7 +192,7 @@ export async function cutClip(
       );
       audio = readWavFrames(path.join(cwd, wav));
       const started = Date.now();
-      ({ captions, sounds } = await queued(() => transcribeClip(path.join(cwd, wav), config.subtitles)));
+      ({ captions, sounds } = await transcribeClip(path.join(cwd, wav), config.subtitles));
       heard = true;
       opts.onSpeech?.(null);
       log(`речь распознана: ${captions.length} слов за ${Math.round((Date.now() - started) / 1000)} с`);
@@ -209,7 +200,7 @@ export async function cutClip(
       log(`речь не распознана: ${(error as Error).message.split("\n")[0].slice(0, 200)}`);
       opts.onSpeech?.((error as Error).message);
     } finally {
-      rmSync(path.join(cwd, wav), { force: true });
+      removeQuietly(path.join(cwd, wav));
     }
   }
 
@@ -280,7 +271,9 @@ export async function cutClip(
   const clipCaptions = captions
     .filter((c) => c.startMs >= plan.startMs && c.endMs <= plan.endMs)
     .map((c) => ({ ...c, startMs: shift(c.startMs), endMs: shift(c.endMs) }));
-  const clip = source({ ...opts, from: opts.from + plan.startMs, to: opts.from + plan.endMs });
+  // Cut from the window's own anchor, the one the captions were timed against:
+  // each segment's wall clock carries up to half a second of jitter.
+  const clip = { ...win, offset: win.offset + plan.startMs / 1000, duration: (plan.endMs - plan.startMs) / 1000 };
   const { duration } = clip;
   const censor = config.subtitles.censor;
   const bleeps = censor ? clipCaptions.filter((c) => isSwear(c.text)).map((c) => [c.startMs / 1000, c.endMs / 1000]) : [];
@@ -386,11 +379,11 @@ export async function cutClip(
       { cwd, timeoutMs: ENCODE_MS },
     );
   } catch (error) {
-    rmSync(bodyFile, { force: true });
+    removeQuietly(bodyFile);
     throw error;
   } finally {
-    rmSync(path.join(cwd, `${base}.ass`), { force: true });
-    rmSync(path.join(cwd, fidgetFile), { force: true });
+    removeQuietly(path.join(cwd, `${base}.ass`));
+    removeQuietly(path.join(cwd, fidgetFile));
   }
 
   let total = duration;
@@ -414,13 +407,13 @@ export async function cutClip(
       try {
         copyFileSync(bodyFile, opts.out);
       } catch (copyError) {
-        rmSync(opts.out, { force: true });
+        removeQuietly(opts.out);
         throw copyError;
       }
       const real = (await probe(opts.ffmpeg, opts.out)).seconds;
       total = Number.isFinite(real) ? real : duration;
     } finally {
-      rmSync(bodyFile, { force: true });
+      removeQuietly(bodyFile);
     }
   }
   return { rejected: false as const, layout, title, duration: total, judgement };
@@ -496,8 +489,8 @@ export async function previewFrame(opts: Source & { out: string }) {
       { cwd, timeoutMs: ENCODE_MS / 5 },
     );
   } finally {
-    rmSync(path.join(cwd, ass), { force: true });
-    rmSync(path.join(cwd, fidgetFile), { force: true });
+    removeQuietly(path.join(cwd, ass));
+    removeQuietly(path.join(cwd, fidgetFile));
   }
   return layout;
 }
