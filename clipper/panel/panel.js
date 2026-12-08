@@ -162,20 +162,30 @@ function channelCard(name) {
   return card;
 }
 
+const previewUrls = new WeakMap();
+
 // One frame with the current settings, cut from the last 30 s of the stream.
-function loadPreview(name, card) {
+// Fetched once: a failed attempt would cost another ffmpeg run if the image
+// were asked for again just to read the error.
+async function loadPreview(name, card) {
   const box = $(".preview", card);
   box.hidden = false;
   box.replaceChildren(el("span", { class: "clipping" }, el("span", { class: "spinner" }), "Собираю кадр с текущими настройками, это до минуты..."));
+  const failed = (message) => box.replaceChildren(message || "Не получилось собрать кадр");
+  const res = await fetch(`/api/channels/${encodeURIComponent(name)}/preview.jpg?t=${Date.now()}`).catch(() => null);
+  if (!res) return failed();
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    return failed(json.error && `Не получилось: ${json.error}`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  if (previewUrls.has(box)) URL.revokeObjectURL(previewUrls.get(box));
+  previewUrls.set(box, url);
   const img = new Image();
   img.alt = `Как будет выглядеть клип ${name}`;
   img.onload = () => box.replaceChildren(img, el("small", {}, "Пример с текущими настройками. Поменяли настройки — нажмите «Предпросмотр» ещё раз."));
-  img.onerror = async () => {
-    const res = await fetch(img.src).catch(() => null);
-    const json = res ? await res.json().catch(() => ({})) : {};
-    box.replaceChildren(json.error ? `Не получилось: ${json.error}` : "Не получилось собрать кадр");
-  };
-  img.src = `/api/channels/${encodeURIComponent(name)}/preview.jpg?t=${Date.now()}`;
+  img.onerror = () => failed();
+  img.src = url;
 }
 
 function renderChannels() {
@@ -463,10 +473,11 @@ function updateOutputs(root = form) {
     output.textContent = output.dataset.for === "clip.webcamZoom" ? `×${Number(input.value).toFixed(1)}` : input.value;
   }
   // Rows that only make sense for one choice, like the picture for the
-  // "image instead of webcam" layout.
+  // "image instead of webcam" layout. In a streamer's dialog the row's "own"
+  // switch sits outside it and has to go with it.
   for (const row of root.querySelectorAll("[data-show-if]")) {
     const [path, value] = row.dataset.showIf.split("=");
-    row.hidden = root.querySelector(`[data-path="${path}"]`)?.value !== value;
+    (row.closest(".own-row") ?? row).hidden = root.querySelector(`[data-path="${path}"]`)?.value !== value;
   }
 }
 
@@ -484,7 +495,11 @@ function writeField(field, value) {
 
 function readField(field) {
   if (field.type === "checkbox") return field.checked;
-  if (field.dataset.type === "number") return Number(field.value);
+  // An empty box is left out of the settings so the default applies, not 0.
+  if (field.dataset.type === "number") {
+    const n = field.value.trim() === "" ? NaN : Number(field.value);
+    return Number.isFinite(n) ? n : undefined;
+  }
   if (field.dataset.type === "list") return field.value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
   return field.value;
 }
@@ -629,6 +644,7 @@ function openChannelSettings(name) {
   const keys = state.options.channelSettings;
   const common = state.config;
   const sections = [];
+  let markLayoutOwn = null;
   for (const fieldset of form.querySelectorAll("fieldset")) {
     const rows = [...fieldset.querySelectorAll(".row")].filter((row) =>
       keys.includes($("[data-path]", row)?.dataset.path),
@@ -644,11 +660,19 @@ function openChannelSettings(name) {
       // The picture goes with the layout switch, it has none of its own.
       if (path === "clip.image") {
         section.append(clone);
+        // Choosing another picture for this streamer makes the layout theirs too.
+        field.addEventListener("input", () => markLayoutOwn?.());
         continue;
       }
       const toggle = el("input", { type: "checkbox" });
       toggle.checked = own;
       const wrap = el("div", { class: `own-row${own ? " own" : ""}`, "data-own": path }, el("label", { class: "own-label" }, toggle, "своё"), clone);
+      if (path === "clip.layout") {
+        markLayoutOwn = () => {
+          toggle.checked = true;
+          wrap.classList.add("own");
+        };
+      }
       toggle.addEventListener("change", () => {
         wrap.classList.toggle("own", toggle.checked);
         if (!toggle.checked) writeField(field, get(common, path));
@@ -685,9 +709,11 @@ channelForm.addEventListener("submit", (event) => {
     const field = $("[data-path]", wrap);
     set(settings, field.dataset.path, readField(field));
   }
-  const layout = $('[data-path="clip.layout"]', channelForm).value;
-  const image = $('[data-path="clip.image"]', channelForm).value;
-  if (layout === "image") {
+  // The picture belongs to this streamer only if the layout does; otherwise
+  // it would stay behind when the common picture changes.
+  const ownLayout = $('.own-row.own[data-own="clip.layout"]', channelForm);
+  if (ownLayout && $('[data-path="clip.layout"]', ownLayout).value === "image") {
+    const image = $('[data-path="clip.image"]', channelForm).value;
     if (!image) return toast("Выберите картинку вместо вебки", true);
     set(settings, "clip.image", image);
   }
