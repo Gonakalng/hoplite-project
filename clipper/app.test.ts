@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ClipperApp, sessionAt } from "./app.ts";
+import { ClipperApp, recordedAt, sessionAt } from "./app.ts";
 import { type ChannelConfig, normalizeConfig } from "./config.ts";
 import type { Segment } from "./recorder.ts";
 import type { ViewerClips, ViewerMoment } from "./viewers.ts";
@@ -66,10 +66,14 @@ test("speech is needed whenever any clip would be transcribed", () => {
 });
 
 type Runner = {
-  recorder: { segments: Segment[]; live: boolean; session: number };
+  recorder: { segments: Segment[]; live: boolean; session: number; holds: Set<{ since: number }> };
   weak: number[];
   viewers: ViewerClips;
+  viewerWaiting: { at: number; title: string }[];
+  twitch: boolean;
   viewerMoments(moments: ViewerMoment[]): void;
+  expireViewerWaiting(now: number): void;
+  endRound(last?: boolean): void;
   stop(): Promise<void>;
 };
 const MIN = 60_000;
@@ -173,4 +177,127 @@ test("of many moments viewers clipped at once only the two most clipped are cut,
   assert.deepEqual(taken, ["трое", "двое", "следующая пачка"]);
 
   await close();
+});
+
+test("a moment several viewers clipped that comes after the places are taken waits for the next free one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { runner, logs, taken, now, pressed, report, close } = watching(12);
+  const held = (at: number) => [...runner.recorder.holds].some((h) => h.since === at - 45_000);
+
+  report(pressed("a", now - 6 * MIN, "первый"), pressed("b", now - 4 * MIN, "второй"));
+  assert.deepEqual(taken, ["первый", "второй"]);
+
+  // The rest of the same list reaches the program a minute later.
+  t.mock.timers.setTime(now + MIN);
+  const five = now - 9 * MIN;
+  report(
+    ...[0, 1, 2, 3, 4].map((i) => pressed(`c${i}`, five + i * 3000, "пятеро")),
+    pressed("d", now - 2 * MIN, "одиночка"),
+  );
+  assert.deepEqual(taken, ["первый", "второй"]);
+  assert.deepEqual(runner.viewerWaiting.map((m) => m.title), ["пятеро"]);
+  assert.ok(held(five), "its part of the recording stays on disk");
+  assert.ok(logs.some((l) => l.startsWith("зрители вырезали ещё момент «пятеро» (клипов зрителей: 5)")));
+  assert.ok(logs.some((l) => l.startsWith("зрители вырезали ещё моментов: 1. Не режу их")), "one viewer's moment is passed over as before");
+
+  // More clips of the moment that waits are its votes, not one more moment.
+  t.mock.timers.setTime(now + 2 * MIN);
+  report(pressed("c5", five + 20_000, "пятеро, шестой"));
+  assert.deepEqual(runner.viewerWaiting.map((m) => m.title), ["пятеро"]);
+  assert.equal(logs.filter((l) => l.startsWith("зрители вырезали ещё момент «")).length, 1);
+
+  // The places are free again: it goes before the new moments one viewer clipped.
+  t.mock.timers.setTime(now + 9 * MIN);
+  runner.recorder.segments.push({ ...seg(1, now, now + 9 * MIN), file: runner.recorder.segments[0].file });
+  report(pressed("e", now + 5 * MIN, "новый"), pressed("f", now + 7 * MIN, "ещё новый"));
+  assert.deepEqual(taken, ["первый", "второй", "пятеро", "новый"]);
+  assert.deepEqual(runner.viewerWaiting, []);
+
+  await close();
+});
+
+test("a waiting viewers' moment that never gets a place is let go, and an error doesn't lose it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { app, runner, logs, now, pressed, report, close } = watching(12);
+  const two = now - 8 * MIN;
+  const held = () => [...runner.recorder.holds].some((h) => h.since === two - 45_000);
+  report(pressed("a", now - 6 * MIN, "первый"), pressed("b", now - 4 * MIN, "второй"));
+  report(pressed("c1", two, "двое"), pressed("c2", two + 4000, "двое, второй"));
+  assert.equal(runner.viewerWaiting.length, 1);
+
+  // The clip list can't be saved: the moment keeps waiting, with its recording.
+  const made = now - 2 * MIN;
+  app.clips.add({ id: "foo-1", file: "a.mp4", channel: "foo", url: "", at: new Date(made).toISOString(), reason: "чат", title: "А", durationSeconds: 30, layout: "blur", score: 4, candidate: true });
+  const update = app.clips.update;
+  app.clips.update = () => {
+    throw new Error("диск полон");
+  };
+  assert.throws(() => report(pressed("v1", made, "тот же"), pressed("v2", made + 3000, "тот же"), pressed("v3", made + 6000, "тот же")), /диск полон/);
+  app.clips.update = update;
+  assert.equal(runner.viewerWaiting.length, 1);
+  assert.ok(held());
+
+  runner.expireViewerWaiting(now + 9 * MIN);
+  assert.equal(runner.viewerWaiting.length, 1, "still in time");
+  runner.expireViewerWaiting(now + 11 * MIN);
+  assert.deepEqual(runner.viewerWaiting, []);
+  assert.ok(!held(), "the recording is let go");
+  assert.ok(logs.some((l) => l.startsWith("не дождался места для момента зрителей «двое»")));
+
+  await close();
+});
+
+test("a viewers' moment is cut after the stream ended, but not one that fell into a break in the recording", async () => {
+  const { runner, taken, now, pressed, report, close } = watching(12);
+  // The stream dropped for a minute five minutes ago.
+  const { file } = runner.recorder.segments[0];
+  runner.recorder.segments = [
+    { ...seg(1, now - 12 * MIN, now - 6 * MIN), file },
+    { ...seg(2, now - 5 * MIN, now), file },
+  ];
+  runner.recorder.session = 2;
+  assert.equal(recordedAt(runner.recorder.segments, now - 5.5 * MIN), false);
+  assert.equal(recordedAt(runner.recorder.segments, now - 6 * MIN + 2000), true, "segment times are off by a second or so");
+  assert.equal(recordedAt(runner.recorder.segments, now - 3 * MIN), true);
+  assert.equal(recordedAt([], now), false);
+
+  report(pressed("gap", now - 5.5 * MIN, "в разрыве"));
+  assert.deepEqual(taken, []);
+
+  // The clips of a stream's last minutes reach the program when it is over.
+  runner.recorder.live = false;
+  report(pressed("end", now - MIN, "конец стрима"));
+  assert.deepEqual(taken, ["конец стрима"]);
+
+  await close();
+});
+
+test("on a channel whose viewers' clips are read, a fresh clip waits for the next round and their votes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { app, runner, now, pressed, report, close } = watching(30);
+  const clip = (id: string, at: number, score: number) =>
+    app.clips.add({ id, file: `${id}.mp4`, channel: "foo", url: "", at: new Date(at).toISOString(), reason: "чат", title: id, durationSeconds: 30, layout: "blur", score, candidate: true });
+
+  // Not Twitch: nothing more can come, the round judges everything at once.
+  clip("foo-weak", now - 5 * MIN, 3);
+  runner.endRound();
+  assert.equal(app.clips.get("foo-weak"), undefined);
+
+  runner.twitch = true;
+  clip("foo-old", now - 15 * MIN, 5);
+  clip("foo-young", now - 5 * MIN, 3);
+  runner.endRound();
+  assert.equal(app.clips.get("foo-old")?.candidate, false);
+  assert.equal(app.clips.get("foo-young")?.candidate, true, "viewers' clips of it may still come");
+
+  report(pressed("v", now - 5 * MIN, "тот же момент"));
+  assert.equal(app.clips.get("foo-young")?.score, 5);
+  t.mock.timers.setTime(now + 10 * MIN);
+  runner.endRound();
+  assert.equal(app.clips.get("foo-young")?.candidate, false, "kept: the viewer's vote lifted it over the bar");
+
+  // Stopping the channel leaves no next round to wait for.
+  clip("foo-last", now + 9 * MIN, 6);
+  await close();
+  assert.equal(app.clips.get("foo-last")?.candidate, false);
 });
