@@ -1,14 +1,22 @@
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { BUILTIN_URL, builtinStatus, withBuiltin } from "./builtin-llm.ts";
 import type { Config } from "./config.ts";
+import { run } from "./tools.ts";
 
 type Message = { role: "system" | "user"; content: string };
 
-// One request at a time: a local model shares one video card.
+// One request at a time: a local model shares one video card. A request that
+// waits longer than its own timeout, or finds this many already waiting, is
+// given up on, so a stuck model can't hold every channel's clips back.
 let queue: Promise<unknown> = Promise.resolve();
+let waiting = 0;
+export const MAX_WAITING = 5;
+
+// A message cut mid-emoji ends in half a surrogate pair, which the model
+// server rejects as broken JSON.
+const wellFormed = (text: string) => (text as string & { toWellFormed(): string }).toWellFormed();
 
 // What LM Studio has. A model name typed in the settings rarely matches its
 // id exactly ("Qwen2.5 7B" vs "qwen2.5-7b-instruct"), and a request for an
@@ -46,7 +54,7 @@ export async function localStatus(ai: Config["ai"]): Promise<{ ok: boolean; mode
     } catch (error) {
       // Installed but the server is off: switch it on the way the app's own
       // command line does, then ask again.
-      if (!startLmStudioServer()) throw error;
+      if (!(await startLmStudioServer())) throw error;
       await new Promise((r) => setTimeout(r, 3000));
       ids = await localModels(ai.url);
     }
@@ -59,17 +67,26 @@ export async function localStatus(ai: Config["ai"]): Promise<{ ok: boolean; mode
 }
 
 let lastStartTry = 0;
+let startingLm: Promise<boolean> | null = null;
 function startLmStudioServer() {
-  if (Date.now() - lastStartTry < 5 * 60_000) return false;
+  // A caller asking while a start is under way waits for it.
+  if (startingLm) return startingLm;
+  if (Date.now() - lastStartTry < 5 * 60_000) return Promise.resolve(false);
   lastStartTry = Date.now();
   const exe = process.platform === "win32" ? "lms.exe" : "lms";
   const candidates = [path.join(os.homedir(), ".lmstudio", "bin", exe), path.join(os.homedir(), ".cache", "lm-studio", "bin", exe), "lms"];
-  for (const cmd of candidates) {
-    if (cmd !== "lms" && !existsSync(cmd)) continue;
-    const result = spawnSync(cmd, ["server", "start"], { windowsHide: true, timeout: 60_000, encoding: "utf8" });
-    if (!result.error && result.status === 0) return true;
-  }
-  return false;
+  startingLm = (async () => {
+    for (const cmd of candidates) {
+      if (cmd !== "lms" && !existsSync(cmd)) continue;
+      // Not spawnSync: it would freeze the whole clipper for up to a minute.
+      const result = await run(cmd, ["server", "start"], { allowFailure: true, timeoutMs: 60_000 }).catch(() => null);
+      if (result?.code === 0) return true;
+    }
+    return false;
+  })().finally(() => {
+    startingLm = null;
+  });
+  return startingLm;
 }
 
 // Asks a chat model with the OpenAI API: the local one from the settings
@@ -94,7 +111,7 @@ export function chatCompletion(
         method: "POST",
         headers: { "Content-Type": "application/json", ...(local ? {} : { Authorization: `Bearer ${key}` }) },
         signal: AbortSignal.timeout(opts.timeoutMs),
-        body: JSON.stringify({ model, temperature: opts.temperature, messages }),
+        body: JSON.stringify({ model, temperature: opts.temperature, messages: messages.map((m) => ({ ...m, content: wellFormed(m.content) })) }),
       });
     } catch (error) {
       const cause = (error as Error).name === "TimeoutError" ? "не ответила вовремя" : builtin ? "не отвечает" : "недоступна (LM Studio запущен?)";
@@ -119,7 +136,29 @@ export function chatCompletion(
     }
     return ask(model);
   };
-  const result = queue.then(task);
-  queue = result.catch(() => undefined);
+  if (waiting >= MAX_WAITING) {
+    opts.log?.(`Нейросеть занята: уже ждут ${waiting} запросов, этот момент оценён без неё`);
+    return Promise.reject(new Error(`${name} занята: в очереди уже ${waiting} запросов`));
+  }
+  const previous = queue;
+  const queuedAt = Date.now();
+  let gaveUp = false;
+  waiting++;
+  const result = new Promise<string | null>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      gaveUp = true;
+      waiting--;
+      opts.log?.(`Нейросеть занята: запрос ждал очереди ${Math.round((Date.now() - queuedAt) / 1000)} с и пропущен, момент оценён без неё`);
+      reject(new Error(`${name} занята: запрос не дождался очереди`));
+    }, opts.timeoutMs);
+    void previous.then(() => {
+      clearTimeout(timer);
+      if (gaveUp) return;
+      waiting--;
+      task().then(resolve, reject);
+    });
+  });
+  // The next request starts once this one is done or was given up on.
+  queue = previous.then(() => (gaveUp ? undefined : result.then(() => undefined, () => undefined)));
   return result;
 }

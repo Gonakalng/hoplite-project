@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./config.ts";
 
 export type ClipRecord = {
   id: string;
@@ -51,7 +52,7 @@ export class ClipStore {
   }
 
   private save() {
-    writeFileSync(this.file, JSON.stringify(this.clips, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(this.clips, null, 2));
   }
 
   add(clip: ClipRecord) {
