@@ -1,6 +1,7 @@
 // Measures what this computer can do, so the speech model and the number of
 // channels are chosen from numbers instead of guesses (docs/clipper-plan.md,
 // section 4.5).
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -95,7 +96,7 @@ async function benchWhisper(opts: {
       const { captions } = await transcribeClip(wav, { ...opts.subtitles, model, language: "ru" });
       const took = (Date.now() - started) / 1000;
       // The sample has about 170 words; far fewer means it didn't really run.
-      if (captions.length < 50) throw new Error(`распознано слов: ${captions.length}, должно быть больше ста`);
+      if (captions.length < 50) throw new Error(`распознано слов: ${captions.length}, должно быть не меньше 50`);
       results.push({ model, speed: speed(seconds, took), error: null });
     } catch (error) {
       results.push({ model, speed: null, error: reason(error) });
@@ -144,8 +145,11 @@ export async function benchAi(ai: Config["ai"], opts: { force: boolean; log: (ms
     opts.log("Замер: нейросеть читает пять минут стрима");
     const { said, chat } = sampleWindow();
     const started = Date.now();
+    // The server caches the start of a prompt it has just read: a different
+    // first line keeps a repeated run from skipping the reading being timed.
     const answer = await ask(
-      "Ты монтажёр TikTok-канала с нарезками стримов. Тебе дают пять минут стрима: речь стримера и чат, у каждой строки время в секундах. " +
+      `Замер ${Date.now()}-${randomBytes(3).toString("hex")}. ` +
+        "Ты монтажёр TikTok-канала с нарезками стримов. Тебе дают пять минут стрима: речь стримера и чат, у каждой строки время в секундах. " +
         "Найди законченные истории, которые будут интересны человеку, не смотревшему стрим: завязка, событие, развязка. Если таких нет, верни пустой список. " +
         'Ответь только JSON: [{"start": секунда, "end": секунда, "score": число от 1 до 10, "title": "заголовок", "why": "почему интересно, до 10 слов"}]',
       `Речь стримера:\n${said}\n\nЧат:\n${chat}`,
@@ -274,10 +278,38 @@ export function saveBench(workDir: string, bench: Bench) {
   writeFileSync(file(workDir), JSON.stringify(bench, null, 2));
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isNumber = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const isNumberOrNull = (v: unknown) => v === null || isNumber(v);
+
+// A file from an older version, a truncated one or one edited by hand must
+// not reach benchSummary, which would throw on every request of the panel.
+function isBench(v: unknown): v is Bench {
+  if (!isRecord(v)) return false;
+  return (
+    typeof v.cpu === "string" &&
+    isNumber(v.threads) &&
+    Array.isArray(v.whisper) &&
+    v.whisper.every((w) => isRecord(w) && typeof w.model === "string" && isNumberOrNull(w.speed)) &&
+    isRecord(v.ai) &&
+    isNumberOrNull(v.ai.seconds) &&
+    Array.isArray(v.encode) &&
+    v.encode.every((e) => isRecord(e) && typeof e.encoder === "string" && isNumber(e.speed)) &&
+    isNumberOrNull(v.recordingGbPerHour) &&
+    typeof v.disturbed === "boolean"
+  );
+}
+
 export function loadBench(workDir: string): Bench | null {
   try {
-    return JSON.parse(readFileSync(file(workDir), "utf8")) as Bench;
+    const parsed: unknown = JSON.parse(readFileSync(file(workDir), "utf8"));
+    return isBench(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
+
+// A run with no channel on the air measures no disk rate: the number from an
+// earlier run stays instead of being overwritten with "not measured".
+export const keepRecordingRate = (bench: Bench, previous: Bench | null): Bench =>
+  bench.recordingGbPerHour === null && previous ? { ...bench, recordingGbPerHour: previous.recordingGbPerHour } : bench;
