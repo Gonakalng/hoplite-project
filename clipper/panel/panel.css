@@ -363,6 +363,7 @@ legend + .row, legend + div + .row { border-top: 0; }
 .hint a { color: var(--accent-2); }
 .hint code { color: var(--text); user-select: all; background: rgba(255, 255, 255, 0.06); padding: 1px 6px; border-radius: 6px; }
 .ok { color: var(--ok); margin: 4px 0 10px; font-weight: 600; }
+.bench-lines { margin: 4px 0 12px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.45; font-size: 13.5px; }
 .yt-connected, .yt-connect, .tt-connected, .tt-connect { padding: 6px 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .yt-connected, .tt-connected { display: flex; align-items: center; justify-content: space-between; }
 .yt-connect .primary, .tt-connect .primary { margin-top: 8px; }

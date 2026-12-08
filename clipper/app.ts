@@ -1,5 +1,6 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { type Bench, benchSummary, loadBench, runBench, saveBench } from "./bench.ts";
 import { watchTwitchChat } from "./chat.ts";
 import { ClipStore } from "./clips.ts";
 import {
@@ -29,6 +30,14 @@ import { listViewerClips, ViewerClips, type ViewerMoment } from "./viewers.ts";
 
 // How often Twitch is asked which clips viewers made.
 const VIEWER_CLIPS_MS = 60_000;
+// On the biggest channels viewers clip a dozen moments an hour, in bursts of
+// up to one a minute, and every cut takes the computer a minute or two. So
+// only this many of them start a clip of their own each time Twitch refreshes
+// its list. That is every ten minutes, noticed up to a minute late: the
+// window is shorter, or a batch noticed early would find the last one's
+// moments still counted and be passed over whole.
+const VIEWER_MOMENTS = 2;
+const VIEWER_MOMENTS_MS = 8 * 60_000;
 
 export type Platform = "youtube" | "tiktok";
 
@@ -238,13 +247,20 @@ class ChannelRunner {
 
   // Viewers clipped these moments. A clip of one that waits in this round's
   // selection gets their vote; one the rules passed on as weak is cut after
-  // all; one nobody noticed becomes a moment of its own.
+  // all; one nobody noticed becomes a moment of its own. When there are more
+  // new ones than may be cut, those clipped by the most viewers go first.
   private viewerMoments(moments: ViewerMoment[]) {
     const recordedFrom = this.recorder.segments[0]?.wallStart ?? Infinity;
     const cooldown = this.config.detector.cooldownSeconds * 1000;
-    for (const { at, title } of moments) {
+    const now = Date.now();
+    this.viewerTaken = this.viewerTaken.filter((taken) => taken > now - VIEWER_MOMENTS_MS);
+    const ranked = moments
       // Clipped before this recording began: nothing to cut it from.
-      if (at < recordedFrom) continue;
+      .filter((m) => m.at >= recordedFrom)
+      .map((m) => ({ ...m, votes: this.votes(m.at) }))
+      .sort((a, b) => b.votes - a.votes);
+    const skipped: number[] = [];
+    for (const { at, title } of ranked) {
       const near = (other: number) => Math.abs(at - other) < cooldown;
       const made = this.app.clips.clips.find((c) => c.channel === this.name && c.candidate && near(Date.parse(c.at)));
       if (made) {
@@ -256,12 +272,25 @@ class ChannelRunner {
         this.app.changed();
         continue;
       }
-      const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
       const weak = this.weak.findIndex(near);
+      // Cut already, being cut, or passed over a moment ago.
+      if ((weak < 0 && this.detector.isTaken(at)) || skipped.some(near)) continue;
+      if (this.viewerTaken.length >= VIEWER_MOMENTS) {
+        skipped.push(at);
+        continue;
+      }
+      const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
       const trigger = weak >= 0 ? { at: this.weak.splice(weak, 1)[0], reason, past: true } : this.detector.external(at, reason);
-      if (trigger) this.clip(trigger);
+      if (!trigger) continue;
+      this.viewerTaken.push(now);
+      this.clip(trigger);
+    }
+    if (skipped.length) {
+      this.log(`зрители вырезали ещё моментов: ${skipped.length}. Не режу их: по клипам зрителей не больше ${VIEWER_MOMENTS} за одно обновление списка`);
     }
   }
+  // When the viewer moments of the last few minutes were taken.
+  private viewerTaken: number[] = [];
 
   private clip(trigger: Trigger, manual = false) {
     if (this.stopping || !this.recorder.live) return;
@@ -433,6 +462,25 @@ class ChannelRunner {
     });
   }
 
+  // Bytes of disk a second of this stream takes, from the last five minutes;
+  // null when it isn't live or has only just started.
+  recordingRate() {
+    const last = this.recorder.segments.at(-1);
+    if (!this.recorder.live || !last) return null;
+    let bytes = 0;
+    let ms = 0;
+    for (const s of this.recorder.segments) {
+      if (s.session !== last.session || s.wallEnd < last.wallEnd - 5 * 60_000) continue;
+      try {
+        bytes += statSync(s.file).size;
+        ms += s.wallEnd - s.wallStart;
+      } catch {
+        // Pruned a moment ago.
+      }
+    }
+    return ms >= 30_000 ? bytes / (ms / 1000) : null;
+  }
+
   status() {
     const { stats } = this.detector;
     const recorded = this.recorder.segments.length
@@ -486,6 +534,42 @@ export class ClipperApp {
     const clipsDir = path.join(this.workDir, "clips");
     mkdirSync(clipsDir, { recursive: true });
     this.clips = new ClipStore(clipsDir);
+    this.bench = { running: false, result: loadBench(this.workDir), error: null };
+  }
+
+  // The last measurement of this computer, and whether one is running now.
+  bench: { running: boolean; result: Bench | null; error: string | null };
+
+  // Measures the computer in the background; the panel shows the result.
+  startBench() {
+    if (!this.tools || !this.setup.ready) throw new Error("Программа ещё запускается");
+    if (this.bench.running) throw new Error("Замер уже идёт");
+    this.bench = { ...this.bench, running: true, error: null };
+    this.changed();
+    void runBench({
+      ffmpeg: this.tools.ffmpeg,
+      config: this.config,
+      workDir: this.workDir,
+      log: (msg) => this.log(null, msg),
+      ensure: (model) => this.installWhisper(model),
+      busy: () => [...this.channels.values()].some((c) => c.clipping !== null),
+      recordingGbPerHour: () => {
+        const rates = [...this.channels.values()].map((c) => c.recordingRate()).filter((r) => r !== null);
+        return rates.length ? (rates.reduce((a, b) => a + b, 0) / rates.length) * 3600 / 2 ** 30 : null;
+      },
+    })
+      .then(
+        (result) => {
+          saveBench(this.workDir, result);
+          this.bench = { running: false, result, error: null };
+          this.log(null, "Замер готов, результат в настройках");
+        },
+        (error) => {
+          this.bench = { ...this.bench, running: false, error: (error as Error).message };
+          this.log(null, `Замер не удался: ${(error as Error).message}`);
+        },
+      )
+      .finally(() => this.changed());
   }
 
   get workDir() {
@@ -855,6 +939,12 @@ export class ClipperApp {
       tiktok: {
         connected: tiktokConnected(),
         hasClient: Boolean(process.env.TIKTOK_CLIENT_KEY && process.env.TIKTOK_CLIENT_SECRET),
+      },
+      bench: {
+        running: this.bench.running,
+        at: this.bench.result?.at ?? null,
+        lines: this.bench.result ? benchSummary(this.bench.result) : [],
+        error: this.bench.error,
       },
     };
   }
