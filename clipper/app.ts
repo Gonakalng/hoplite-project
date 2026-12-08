@@ -11,6 +11,7 @@ import {
   normalizeChannelSettings,
   normalizeConfig,
   root,
+  sameChannel,
   saveConfig,
   twitchLogin,
   uniqueChannelName,
@@ -18,6 +19,7 @@ import {
 } from "./config.ts";
 import { cutClip, previewFrame } from "./cutter.ts";
 import { HighlightDetector, type Trigger } from "./detector.ts";
+import { sweepLeftovers } from "./finish.ts";
 import { pickBest, withViewers } from "./judge.ts";
 import { localStatus } from "./llm.ts";
 import { stopBuiltin } from "./builtin-llm.ts";
@@ -25,7 +27,7 @@ import { meanVolume, Recorder, type Segment, sleep } from "./recorder.ts";
 import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
 import { tiktokConnected, uploadToTiktok } from "./tiktok.ts";
-import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
+import { uploadToYoutubeDetailed, youtubeCredentials } from "./youtube.ts";
 import { listViewerClips, type ViewerClip, ViewerClips, type ViewerMoment } from "./viewers.ts";
 
 // How often Twitch is asked which clips viewers made.
@@ -306,6 +308,7 @@ class ChannelRunner {
   // clips of its last minutes are still to come.
   private async watchViewerClips(login: string, ytDlp: string, signal: AbortSignal) {
     let failed = false;
+    let partial = false;
     // Channels started together don't all ask in the same second: each has
     // its own place in the minute, worked out from its name.
     await sleep([...login].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % VIEWER_CLIPS_MS, 0), signal);
@@ -321,7 +324,12 @@ class ChannelRunner {
       }
       let clips: ViewerClip[];
       try {
-        clips = await this.app.viewerRead(() => listViewerClips(ytDlp, login));
+        const list = await this.app.viewerRead(() => listViewerClips(ytDlp, login));
+        clips = list.clips;
+        if (list.partial && !partial) {
+          this.log("список клипов зрителей слишком длинный и за 90 с не дочитывается: беру ту часть, что успела прийти, свежих клипов в ней может не быть");
+        }
+        partial = list.partial;
       } catch (error) {
         // Not an official Twitch interface: it can stop working any day.
         if (!failed) this.log(`не удалось узнать клипы зрителей, пока работаю без них: ${(error as Error).message}`);
@@ -765,7 +773,11 @@ export class ClipperApp {
     const status = this.config.ai.enabled ? await localStatus(this.config.ai) : null;
     if (JSON.stringify(status) === before) return;
     this.setup.ai = status;
-    if (status) this.log(null, status.ok ? `Нейросеть подключена: ${status.model}` : `Нейросеть не работает: ${status.error}`);
+    if (status) {
+      // The built-in engine is fine without its model: it is downloaded when first needed.
+      const model = status.model ?? "модель скачается, когда понадобится в первый раз";
+      this.log(null, status.ok ? `Нейросеть подключена: ${model}` : `Нейросеть не работает: ${status.error}`);
+    }
     this.changed();
   }
 
@@ -858,12 +870,10 @@ export class ClipperApp {
     if (!/^https?:\/\//.test(url)) url = `https://${url}`;
     if (!validChannelUrl(url)) throw new Error("Это не похоже на ссылку на канал");
     const channel: ChannelConfig = { url };
-    // The same page again; another site with the same login is a different channel.
-    const host = (u: string) => new URL(u).hostname.replace(/^www\./, "");
+    // The same page again, whatever the letter case or the mobile address;
+    // another site with the same login is a different channel.
     const derived = channelName(channel);
-    const same = this.config.channels.find(
-      (c) => c.url === url || (host(c.url) === host(url) && channelName({ url: c.url }) === derived),
-    );
+    const same = this.config.channels.find((c) => sameChannel(c.url, url));
     if (same) throw new Error(`Канал ${channelName(same)} уже добавлен`);
     const name = uniqueChannelName(this.config.channels.map(channelName), channel);
     if (name !== derived) channel.name = name;

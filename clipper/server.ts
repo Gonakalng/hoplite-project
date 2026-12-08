@@ -119,6 +119,10 @@ export function createPanelServer(app: ClipperApp): Server {
   });
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    // Another site could show the panel in an invisible frame and get the
+    // owner's clicks on its buttons.
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
     // Only this computer's browser: the Host check stops other sites from
     // reaching the panel through DNS tricks, the Origin check stops them
     // from sending commands to it.
