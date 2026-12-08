@@ -4,9 +4,10 @@ import { get, request, type IncomingHttpHeaders, type Server } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 import type { ClipperApp } from "./app.ts";
 import { createPanelServer } from "./server.ts";
+import { uploadToYoutube, uploadToYoutubeDetailed } from "./youtube.ts";
 
 const dir = mkdtempSync(path.join(tmpdir(), "clipper-server-"));
 const clipsDir = path.join(dir, "clips");
@@ -48,11 +49,11 @@ after(() => {
 });
 
 function fetchStatus(urlPath: string, headers: IncomingHttpHeaders = {}) {
-  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number; body: string; headers: IncomingHttpHeaders }>((resolve, reject) => {
     get({ host: "127.0.0.1", port, path: urlPath, headers, agent: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks).toString() }));
+      res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks).toString(), headers: res.headers }));
     }).on("error", reject);
   });
 }
@@ -106,6 +107,43 @@ test("other sites can't use the API or the clips, the panel and OAuth redirect s
   }
   assert.equal((await fetchStatus("/api/channels/x/preview.jpg")).status, 409);
   assert.equal(calls.preview, 1);
+});
+
+test("no answer of the panel can be shown inside another site's frame", async () => {
+  const pages = ["/", "/panel.js", "/oauth/callback?state=x", "/api/state", "/clips/folder.mp4", "/missing"];
+  for (const page of pages) {
+    const { headers } = await fetchStatus(page);
+    assert.equal(headers["x-frame-options"], "DENY", page);
+    assert.equal(headers["content-security-policy"], "frame-ancestors 'none'", page);
+  }
+  const foreign = await fetchStatus("/", { Host: "evil.example" });
+  assert.equal(foreign.status, 403);
+  assert.equal(foreign.headers["x-frame-options"], "DENY");
+});
+
+test("YouTube's upload answer tells which privacy was applied, and the plain upload still returns the id", async () => {
+  const file = path.join(dir, "upload.mp4");
+  writeFileSync(file, "video");
+  const keys = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"] as const;
+  const saved = keys.map((key) => process.env[key]);
+  for (const key of keys) process.env[key] = "x";
+  let uploaded: { id: string; status?: { privacyStatus: string } } = { id: "vid1", status: { privacyStatus: "private" } };
+  mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("https://oauth2.googleapis.com/")) return Response.json({ access_token: "token" });
+    if (init?.method === "PUT") return Response.json(uploaded);
+    return new Response("", { headers: { location: "https://upload.example/session" } });
+  });
+  try {
+    const meta = { title: "t", description: "d", tags: [], privacy: "public" as const };
+    assert.deepEqual(await uploadToYoutubeDetailed(file, meta), { id: "vid1", privacyStatus: "private" });
+    assert.equal(await uploadToYoutube(file, meta), "vid1");
+    uploaded = { id: "vid2" };
+    assert.deepEqual(await uploadToYoutubeDetailed(file, meta), { id: "vid2", privacyStatus: undefined });
+  } finally {
+    mock.restoreAll();
+    keys.forEach((key, i) => (saved[i] === undefined ? delete process.env[key] : (process.env[key] = saved[i])));
+  }
 });
 
 test("a JSON body keeps a character that arrives split between chunks", async () => {

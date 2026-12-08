@@ -1,21 +1,43 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Config } from "./config.ts";
-import { Recorder, type Segment } from "./recorder.ts";
+import {
+  firstUrl,
+  killTrackedChildren,
+  layoutSegments,
+  limiter,
+  meanVolume,
+  readNewLines,
+  reconnectDelay,
+  Recorder,
+  type Segment,
+  trackChild,
+} from "./recorder.ts";
 
 // Old segments (10 minutes and more behind `now`) plus one fresh one.
-function setup() {
+function setup(tools = { ffmpeg: "ffmpeg", ytDlp: "yt-dlp" }, log: (msg: string) => void = () => {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "recorder-"));
   const now = Date.now();
   const recorder = new Recorder(
     "https://example.com/live",
     dir,
-    { ffmpeg: "ffmpeg", ytDlp: "yt-dlp" },
-    { bufferMinutes: 2 } as Config,
-    () => {},
+    tools,
+    { bufferMinutes: 2, quality: "best", segmentSeconds: 2 } as Config,
+    log,
     () => {},
   );
   const segments: Segment[] = [];
