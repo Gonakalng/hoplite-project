@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -117,6 +117,13 @@ export async function ensureTools(): Promise<Tools> {
   return { ffmpeg: await ensureFfmpeg(), ytDlp: await ensureYtDlp() };
 }
 
+// What run() started must not outlive the clipper: with nobody left to stop
+// it at its time limit, a yt-dlp or ffmpeg would go on reading the network.
+const running = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const child of running) child.kill("SIGKILL");
+});
+
 // Runs a command and resolves with its stdout and stderr. Rejects on failure
 // unless allowFailure is set. With timeoutMs, a command still running after
 // that long is killed and counts as failed; with partialOnTimeout it resolves
@@ -135,6 +142,9 @@ export function run(
   return new Promise<{ code: number; stdout: Buffer; stderr: string; timedOut: boolean }>(
     (resolve, reject) => {
       const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, windowsHide: true });
+      running.add(child);
+      child.on("close", () => running.delete(child));
+      child.on("error", () => running.delete(child));
       const chunks: Buffer[] = [];
       // The head has ffmpeg's input description, the tail has the errors.
       let head = "";
