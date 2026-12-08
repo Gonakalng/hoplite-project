@@ -24,12 +24,42 @@ if (!process.env.CLIPPER_NO_BROWSER) openBrowser(url);
 void app.start();
 
 // The first Ctrl+C lets the clips being cut finish (up to a minute); the
-// second one exits at once.
+// second one exits at once. A closed console window (SIGHUP) gets only a few
+// seconds: Windows ends the process about 10 s after it.
 let stopping = false;
-process.on("SIGINT", () => {
+function shutdown(signal: NodeJS.Signals) {
   if (stopping) process.exit(0);
   stopping = true;
-  console.log("Останавливаюсь: доделываю клипы, это может занять до минуты. Ещё раз Ctrl+C — выйти сразу.");
-  const cap = new Promise((resolve) => setTimeout(resolve, 60_000));
+  const hangup = signal === "SIGHUP";
+  console.log(
+    hangup
+      ? "Окно закрыто: быстро останавливаю запись."
+      : "Останавливаюсь: доделываю клипы, это может занять до минуты. Ещё раз Ctrl+C — выйти сразу.",
+  );
+  const cap = new Promise((resolve) => setTimeout(resolve, hangup ? 5_000 : 60_000));
   void Promise.race([app.stop(), cap]).finally(() => process.exit(0));
-});
+}
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
+  process.on(signal, () => shutdown(signal));
+}
+
+// A stray error in a timer must not end a program that records for hours:
+// it goes to the log and the work continues. The same error repeating every
+// half second is written once a minute, so it does not push the rest out.
+const reported = new Map<string, number>();
+function survive(error: unknown) {
+  const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  const now = Date.now();
+  if (now - (reported.get(message) ?? 0) < 60_000) return;
+  if (reported.size > 100) reported.clear();
+  reported.set(message, now);
+  console.error(stack);
+  try {
+    app.log(null, `Внутренняя ошибка: ${message}. Программа продолжает работать.`);
+  } catch {
+    // The log itself failed; the stack is already in the console.
+  }
+}
+process.on("unhandledRejection", survive);
+process.on("uncaughtException", survive);

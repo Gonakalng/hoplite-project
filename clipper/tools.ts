@@ -88,7 +88,7 @@ async function ensureFfmpeg() {
   if (!archive) {
     throw new Error("Нужен ffmpeg. На Mac: brew install ffmpeg");
   }
-  console.log("Скачиваю ffmpeg (около 100 МБ, один раз)...");
+  console.log("Скачиваю ffmpeg (около 200 МБ, один раз)...");
   const tmp = path.join(toolsDir, "ffmpeg-download");
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
@@ -119,24 +119,37 @@ export async function ensureTools(): Promise<Tools> {
 
 // Runs a command and resolves with its stdout and stderr. Rejects on failure
 // unless allowFailure is set. With timeoutMs, a command still running after
-// that long is killed and counts as failed.
+// that long is killed and counts as failed; with partialOnTimeout it resolves
+// instead, with what it had printed by then, code -1 and timedOut set.
 export function run(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; allowFailure?: boolean; timeoutMs?: number } = {},
+  opts: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    allowFailure?: boolean;
+    timeoutMs?: number;
+    partialOnTimeout?: boolean;
+  } = {},
 ) {
-  return new Promise<{ code: number; stdout: Buffer; stderr: string }>(
+  return new Promise<{ code: number; stdout: Buffer; stderr: string; timedOut: boolean }>(
     (resolve, reject) => {
-      const child = spawn(cmd, args, { cwd: opts.cwd, windowsHide: true });
+      const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, windowsHide: true });
       const chunks: Buffer[] = [];
       // The head has ffmpeg's input description, the tail has the errors.
       let head = "";
       let stderr = "";
       let timedOut = false;
+      let release: ReturnType<typeof setTimeout> | null = null;
       const timer = opts.timeoutMs
         ? setTimeout(() => {
             timedOut = true;
             child.kill("SIGKILL");
+            // A grandchild holding the pipes open would keep "close" from ever coming.
+            release = setTimeout(() => {
+              child.stdout.destroy();
+              child.stderr.destroy();
+            }, 2000);
           }, opts.timeoutMs)
         : null;
       child.stdout.on("data", (d: Buffer) => chunks.push(d));
@@ -146,14 +159,21 @@ export function run(
       });
       child.on("error", (error) => {
         if (timer) clearTimeout(timer);
+        if (release) clearTimeout(release);
         reject(error);
       });
       // "close" rather than "exit": by then all of stdout and stderr has arrived.
       child.on("close", (code) => {
         if (timer) clearTimeout(timer);
+        if (release) clearTimeout(release);
         const stdout = Buffer.concat(chunks);
-        if (code === 0 || opts.allowFailure) {
-          resolve({ code: code ?? -1, stdout, stderr: head.length < 8000 ? stderr : `${head}\n...\n${stderr}` });
+        if (code === 0 || opts.allowFailure || (timedOut && opts.partialOnTimeout)) {
+          resolve({
+            code: timedOut && code !== 0 ? -1 : (code ?? -1),
+            stdout,
+            stderr: head.length < 8000 ? stderr : `${head}\n...\n${stderr}`,
+            timedOut,
+          });
         } else if (timedOut) {
           reject(new Error(`${path.basename(cmd)} не ответил за ${Math.round(opts.timeoutMs! / 1000)} с и был остановлен`));
         }

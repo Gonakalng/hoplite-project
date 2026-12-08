@@ -221,3 +221,61 @@ test("seconds written as milliseconds are read as milliseconds", async () => {
   assert.equal(edit?.startMs, 10_000);
   assert.ok(edit && edit.endMs >= 40_000 && edit.endMs <= 40_500, String(edit?.endMs));
 });
+
+test("slips of small models are read: a trailing comma, «8 из 10», a time as minutes:seconds", async () => {
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": 8,}')).edit?.score, 8);
+  assert.equal((await editFrom('```json\n{"start": 19, "end": 47, "score": 7,5, "why": "x",\n}\n```')).edit?.score, 7.5);
+  const kept = await editFrom('{"start": 19, "end": 47, "score": 8, "why": "ну, }", "tags": ["a", "b",],}');
+  assert.equal(kept.edit?.why, "ну, }");
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": "8 из 10"}')).edit?.score, 8);
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": "4 из 5"}')).edit?.score, 8);
+  assert.equal((await editFrom('{"start": 19, "end": 47, "score": "8,5 Из 10"}')).edit?.score, 8.5);
+  const plain = await editFrom('{"start": 19, "end": 47, "score": 8}');
+  const clock = await editFrom('{"start": "0:19", "end": "0:47", "score": 8}');
+  assert.deepEqual([clock.edit?.startMs, clock.edit?.endMs], [plain.edit?.startMs, plain.edit?.endMs]);
+  const later = await editFrom('{"start": "0:40", "end": "1:05", "score": 8}', { windowMs: 90_000 });
+  assert.ok(later.edit && later.edit.startMs >= 39_000 && later.edit.endMs >= 65_000, `${later.edit?.startMs}-${later.edit?.endMs}`);
+});
+
+test("garbage is still not an answer", async () => {
+  for (const reply of [
+    '{"start": 19, "end": 47, "score": 8,,}',
+    '{"start": 19, "end": 47, "score": 8,',
+    '{"start": 19, "end": 47, "score": "8 из десяти"}',
+    '{"start": 19, "end": 47, "score": "0:8"}',
+    '{"start": 19, "end": 47, "score": "восемь"}',
+    '{"start": "0:75", "end": 47, "score": 8}',
+    '{"start": "19:5", "end": 47, "score": 8}',
+    '{"start": "8 из 10", "end": 47, "score": 8}',
+    '{"start": "8/10", "end": 47, "score": 8}',
+    '{"start": 19, "end": "до конца", "score": 8}',
+    "[19, 47, 8,]",
+    "не знаю",
+  ]) {
+    const { edit, lines } = await editFrom(reply);
+    assert.equal(edit, null, reply);
+    assert.match(lines[0], /нейросеть не смонтировала момент/);
+  }
+});
+
+test("snapping back to the start of a long phrase never costs the end of the story", async () => {
+  // One run-on sentence from 10 to 30 s, then nothing the model cares about.
+  const runOn: Caption[] = Array.from({ length: 67 }, (_, i) => ({
+    text: ` слово${i}`,
+    startMs: 10_000 + i * 300,
+    endMs: 10_000 + i * 300 + 250,
+    timestampMs: null,
+    confidence: 1,
+  }));
+  const long = { windowMs: 100_000, captions: runOn, peakMs: 70_000, minSeconds: 25, maxSeconds: 60 };
+  // 55 s asked for: the start must not move back to 9.8 s, or the last 10 s go.
+  const asked = await editFrom('{"start": 25, "end": 80, "score": 8}', long);
+  assert.deepEqual([asked.edit?.startMs, asked.edit?.endMs], [25_000, 80_000]);
+  // Where snapping back still fits the maximum, it happens.
+  const fits = await editFrom('{"start": 25, "end": 60, "score": 8}', long);
+  assert.equal(fits.edit?.startMs, 9_800);
+  assert.equal(fits.edit?.endMs, 60_000);
+  // Asked for more than the maximum itself: still cut to it.
+  const over = await editFrom('{"start": 25, "end": 100, "score": 8}', long);
+  assert.ok(over.edit && over.edit.endMs - over.edit.startMs <= 60_000 && over.edit.startMs >= 0 && over.edit.endMs <= 100_000);
+});
