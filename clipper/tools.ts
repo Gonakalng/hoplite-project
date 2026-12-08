@@ -88,7 +88,7 @@ async function ensureFfmpeg() {
   if (!archive) {
     throw new Error("Нужен ffmpeg. На Mac: brew install ffmpeg");
   }
-  console.log("Скачиваю ffmpeg (около 100 МБ, один раз)...");
+  console.log("Скачиваю ffmpeg (около 200 МБ, один раз)...");
   const tmp = path.join(toolsDir, "ffmpeg-download");
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
@@ -119,15 +119,22 @@ export async function ensureTools(): Promise<Tools> {
 
 // Runs a command and resolves with its stdout and stderr. Rejects on failure
 // unless allowFailure is set. With timeoutMs, a command still running after
-// that long is killed and counts as failed.
+// that long is killed and counts as failed; with partialOnTimeout it resolves
+// instead, with what it had printed by then, code -1 and timedOut set.
 export function run(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; allowFailure?: boolean; timeoutMs?: number } = {},
+  opts: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    allowFailure?: boolean;
+    timeoutMs?: number;
+    partialOnTimeout?: boolean;
+  } = {},
 ) {
-  return new Promise<{ code: number; stdout: Buffer; stderr: string }>(
+  return new Promise<{ code: number; stdout: Buffer; stderr: string; timedOut: boolean }>(
     (resolve, reject) => {
-      const child = spawn(cmd, args, { cwd: opts.cwd, windowsHide: true });
+      const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, windowsHide: true });
       const chunks: Buffer[] = [];
       // The head has ffmpeg's input description, the tail has the errors.
       let head = "";

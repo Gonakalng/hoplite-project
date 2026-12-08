@@ -1,5 +1,5 @@
 import { FIDGET_STYLES, type FidgetStyle } from "./fidget.ts";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Language, WhisperModel } from "@remotion/install-whisper-cpp";
 
@@ -278,13 +278,14 @@ export function channelName(channel: ChannelConfig): string {
 // A name none of `taken` has: twitch.tv/foo and kick.com/foo are both "foo",
 // so the later one gets its site added.
 export function uniqueChannelName(taken: Iterable<string>, channel: ChannelConfig): string {
-  const used = new Set(taken);
+  // Windows folders are case-insensitive: "Foo" and "foo" would share one.
+  const used = new Set([...taken].map((n) => n.toLowerCase()));
   const name = channelName(channel);
-  if (!used.has(name)) return name;
+  if (!used.has(name.toLowerCase())) return name;
   const host = new URL(channel.url).hostname;
   const site = (host.split(".").at(-2) ?? host).replace(/[^\w-]/g, "_");
   let unique = `${name}_${site}`;
-  for (let n = 2; used.has(unique); n++) unique = `${name}_${site}${n}`;
+  for (let n = 2; used.has(unique.toLowerCase()); n++) unique = `${name}_${site}${n}`;
   return unique;
 }
 
@@ -294,6 +295,44 @@ export function twitchLogin(channel: ChannelConfig): string | null {
   return url.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ?? null;
 }
 
+// What identifies a channel: its Twitch login, or the page without letter
+// case, "www."/"m." and channel-page suffixes. A watch link keeps its video id.
+function channelKey(url: string): string {
+  const login = twitchLogin({ url });
+  if (login) return `twitch.tv/${login}`;
+  const parsed = new URL(url);
+  const host = parsed.hostname.replace(/^(www|m)\./, "");
+  const parts = parsed.pathname.toLowerCase().split("/").filter(Boolean);
+  while (parts.length > 1 && CHANNEL_PAGES.has(parts.at(-1)!)) parts.pop();
+  return `${host}/${parts.join("/")}?v=${parsed.searchParams.get("v") ?? ""}`;
+}
+
+// The same streamer's page, however the link was typed. The same login on
+// another site is another channel.
+export function sameChannel(a: string, b: string): boolean {
+  try {
+    return channelKey(a) === channelKey(b);
+  } catch {
+    return a === b;
+  }
+}
+
+// The file is replaced whole, so closing the program mid-write can't leave it
+// empty. Antivirus on Windows may hold the target and fail the rename: then
+// write in place rather than lose the save.
+export function writeFileAtomic(file: string, data: string) {
+  const temp = `${file}.tmp`;
+  try {
+    writeFileSync(temp, data);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+    writeFileSync(file, data);
+  }
+}
+
 export const configFile = path.join(root, "clipper.config.json");
 
 export function loadConfig(file = configFile): Config {
@@ -301,11 +340,25 @@ export function loadConfig(file = configFile): Config {
     copyFileSync(path.join(root, "clipper.config.example.json"), file);
   }
   // Notepad saves UTF-8 with a byte-order mark, which JSON.parse rejects.
-  return normalizeConfig(JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")));
+  const text = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    const reason = (error as Error).message;
+    const slashes = /escape/i.test(reason)
+      ? " Частая причина: в пути к папке обратная косая черта должна быть двойной (D:\\\\clips) или заменена на обычную (D:/clips)."
+      : "";
+    throw new Error(
+      `Не получилось прочитать файл настроек ${file}: в нём ошибка (${reason}).${slashes} ` +
+        "Откройте файл в Блокноте и поправьте это место; чтобы начать заново, переименуйте файл, и программа создаст новый.",
+    );
+  }
+  return normalizeConfig(parsed);
 }
 
 export function saveConfig(config: Config, file = configFile) {
-  writeFileSync(file, JSON.stringify(config, null, 2) + "\n");
+  writeFileAtomic(file, JSON.stringify(config, null, 2) + "\n");
 }
 
 // What whisper.cpp 1.5.5 (the version installed) can run.
@@ -313,7 +366,8 @@ export const WHISPER_MODELS = ["base", "small", "medium", "large-v3"] as const;
 export const LANGUAGES = ["ru", "uk", "en", "auto"] as const;
 
 const num = (v: unknown, fallback: number, min: number, max: number) => {
-  const n = typeof v === "number" ? v : Number(v);
+  // An empty box means "not set", not 0 (which is what Number("") gives).
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
@@ -340,15 +394,15 @@ export function validChannelUrl(url: string) {
 export function normalizeConfig(input: unknown): Config {
   const c = merge(defaults, migrate(input));
   const d = defaults;
-  const urls = new Set<string>();
+  const urls: string[] = [];
   const names = new Set<string>();
   const config: Config = {
     version: d.version,
     channels: (Array.isArray(c.channels) ? c.channels : [])
       .filter((ch): ch is ChannelConfig => isObject(ch) && typeof ch.url === "string" && validChannelUrl(ch.url))
       .filter((ch) => {
-        const fresh = !urls.has(ch.url);
-        urls.add(ch.url);
+        const fresh = !urls.some((url) => sameChannel(url, ch.url));
+        urls.push(ch.url);
         return fresh;
       })
       .map((ch) => {
@@ -359,8 +413,8 @@ export function normalizeConfig(input: unknown): Config {
         const settings = normalizeChannelSettings(ch.settings);
         if (Object.keys(settings).length) out.settings = settings;
         // The name is a folder and file name, so two streamers can't share one.
-        if (names.has(channelName(out))) out.name = uniqueChannelName(names, out);
-        names.add(channelName(out));
+        if (names.has(channelName(out).toLowerCase())) out.name = uniqueChannelName(names, out);
+        names.add(channelName(out).toLowerCase());
         return out;
       }),
     workDir: str(c.workDir, d.workDir),
