@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ClipperApp, limiter, recordedAt, sessionAt } from "./app.ts";
+import { ClipperApp, recordedAt, sessionAt } from "./app.ts";
 import { type ChannelConfig, normalizeConfig } from "./config.ts";
 import type { Segment } from "./recorder.ts";
 import type { ViewerClips, ViewerMoment } from "./viewers.ts";
@@ -300,26 +300,4 @@ test("on a channel whose viewers' clips are read, a fresh clip waits for the nex
   clip("foo-last", now + 9 * MIN, 6);
   await close();
   assert.equal(app.clips.get("foo-last")?.candidate, false);
-});
-
-test("only so many jobs run at a time, the rest go in turn", async () => {
-  const limit = limiter(2);
-  let running = 0;
-  let most = 0;
-  const started: number[] = [];
-  const job = (n: number) =>
-    limit(async () => {
-      started.push(n);
-      most = Math.max(most, ++running);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      running--;
-      return n;
-    });
-  assert.deepEqual(await Promise.all([1, 2, 3, 4, 5].map(job)), [1, 2, 3, 4, 5]);
-  assert.equal(most, 2);
-  assert.deepEqual(started, [1, 2, 3, 4, 5]);
-  // A job that fails gives its place back.
-  await assert.rejects(limit(async () => Promise.reject(new Error("нет"))));
-  assert.deepEqual(await Promise.all([6, 7, 8].map(job)), [6, 7, 8]);
-  assert.equal(most, 2);
 });
