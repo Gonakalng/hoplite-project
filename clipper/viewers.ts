@@ -38,13 +38,18 @@ export function parseViewerClips(output: string): ViewerClip[] {
 // page. That is not an official interface, so it can break until yt-dlp is
 // updated; the caller carries on without it. Twitch refreshes the list about
 // every ten minutes, so a clip shows up that long after it was made at worst.
-export async function listViewerClips(ytDlp: string, login: string): Promise<ViewerClip[]> {
-  const { stdout } = await run(
+// A channel with thousands of clips a day isn't read to the end in time: then
+// `partial` is set and the clips are those that did come, the fresh ones,
+// which are last in the list, likely not among them.
+export async function listViewerClips(ytDlp: string, login: string): Promise<{ clips: ViewerClip[]; partial: boolean }> {
+  const { stdout, timedOut } = await run(
     ytDlp,
     ["--flat-playlist", "--no-warnings", "--print", "%(.{id,title,timestamp})j", `https://www.twitch.tv/${login}/clips?filter=clips&range=24hr`],
-    { timeoutMs: 90_000 },
+    { timeoutMs: 90_000, partialOnTimeout: true },
   );
-  return parseViewerClips(stdout.toString());
+  const clips = parseViewerClips(stdout.toString());
+  if (timedOut && clips.length === 0) throw new Error("yt-dlp не ответил за 90 с и был остановлен");
+  return { clips, partial: timedOut };
 }
 
 // Remembers which moments viewers clipped, so each is acted on once and they

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import * as ort from "onnxruntime-node";
+import type * as OrtModule from "onnxruntime-node";
 import { run } from "./tools.ts";
 
 // Ultra-Light-Fast-Generic-Face-Detector-1MB (MIT), 640x480 input.
@@ -12,10 +12,16 @@ const H = 480;
 // any stream resolution.
 export type Box = { x: number; y: number; w: number; h: number; score: number };
 
-let session: Promise<ort.InferenceSession> | null = null;
-// A failed load is not kept: the next clip tries again.
+let session: Promise<{ ort: typeof OrtModule; session: OrtModule.InferenceSession }> | null = null;
+// The native module is loaded here and not at start-up: where it can't load
+// (no VC++ runtime, an antivirus took the file) only face detection fails, and
+// the layout falls back to a blurred background. A failed load is not kept:
+// the next clip tries again.
 const getSession = () => {
-  const created = (session ??= ort.InferenceSession.create(MODEL, { logSeverityLevel: 3 }));
+  const created = (session ??= import("onnxruntime-node").then(async (ort) => ({
+    ort,
+    session: await ort.InferenceSession.create(MODEL, { logSeverityLevel: 3 }),
+  })));
   created.catch(() => {
     if (session === created) session = null;
   });
@@ -63,7 +69,7 @@ async function detectInRegion(
       for (let c = 0; c < 3; c++) input[c * W * H + dst] = (frame[src + c] - 127) / 128;
     }
   }
-  const s = await getSession();
+  const { ort, session: s } = await getSession();
   const out = await s.run({ input: new ort.Tensor("float32", input, [1, 3, H, W]) });
   const scores = out.scores.data as Float32Array;
   const boxes = out.boxes.data as Float32Array;

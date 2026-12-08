@@ -177,6 +177,14 @@ test("more swear forms are masked, innocent look-alikes are not", () => {
   assert.equal(maskSwears("Ну бляха-муха, херня какая-то"), "Ну бляха-муха, х**** какая-то");
 });
 
+test("ordinary words ending in -хую/-хуи are left alone, the swear itself in all its forms is masked", () => {
+  for (const w of ["плохую", "тихую", "сухую", "глухую", "лихую", "страхую", "психую"]) assert.ok(!isSwear(w), w);
+  assert.equal(maskSwears("Включил плохую музыку, а потом тихую и лихую"), "Включил плохую музыку, а потом тихую и лихую");
+  const swears = ["хую", "хуи", "хуя", "хуе", "хуй", "хуём", "хуев", "хуище", "хуями", "нахую", "похую", "нахуй", "похуй", "нихуя", "дохуя", "охуеть", "захуярил", "Хую!", "хуё-моё"];
+  for (const w of swears) assert.ok(isSwear(w), w);
+  assert.equal(maskSwears("Иди к хую, плохую"), "Иди к х**, плохую");
+});
+
 const anyMood = (text: string) => Object.values(MOODS).some((re) => re.test(text));
 
 test("chat reaction words match whole words, or the start of a word where a stem is meant", () => {

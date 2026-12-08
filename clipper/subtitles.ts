@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import childProcess, { type ChildProcess, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
@@ -80,6 +80,35 @@ export async function reinstallKeepingModels(dir: string, install: () => Promise
   }
 }
 
+// A delete that fails (an antivirus holding the file) must not fail a finished job.
+function forget(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Left for the next cleanup.
+  }
+}
+
+// Remotion streams a model straight into ggml-<model>.bin and removes it only
+// when the download throws. Closing the program mid-download leaves a short
+// file, and every later start would fail with "already exists ... but the size
+// is": the file goes and the download starts over, once.
+export async function downloadModel(
+  model: WhisperModel,
+  opts: { folder?: string; download?: typeof downloadWhisperModel; log?: (msg: string) => void } = {},
+) {
+  const { folder = whisperPath, download = downloadWhisperModel, log = console.log } = opts;
+  const get = () => download({ model, folder, printOutput: false, onProgress: undefined });
+  try {
+    return await get();
+  } catch (error) {
+    if (!/already exists at .+, but the size is \d+ bytes/.test((error as Error).message)) throw error;
+    log(`Модель распознавания речи ${model} скачана не до конца: удаляю её и качаю заново`);
+    rmSync(path.join(folder, `ggml-${model}.bin`), { force: true });
+    return get();
+  }
+}
+
 export async function ensureWhisper(model: WhisperModel) {
   if (!existsSync(whisperExe)) {
     console.log("Устанавливаю whisper.cpp для субтитров (один раз, несколько минут)...");
@@ -96,7 +125,7 @@ export async function ensureWhisper(model: WhisperModel) {
       );
     }
   }
-  const { alreadyExisted } = await downloadWhisperModel({ model, folder: whisperPath, printOutput: false, onProgress: undefined });
+  const { alreadyExisted } = await downloadModel(model);
   if (!alreadyExisted) console.log(`Скачал модель распознавания речи ${model}`);
   mkdirSync(whisperWork, { recursive: true });
   if (whisperHome !== root) {
@@ -148,7 +177,7 @@ export async function checkWhisper(opts: Config["subtitles"]) {
   try {
     await transcribeClip(wav, opts);
   } finally {
-    rmSync(wav, { force: true });
+    forget(wav);
   }
 }
 
@@ -222,32 +251,91 @@ export function cleanSpeech<T extends { text: string; offsets: { from: number; t
   return { words, sounds };
 }
 
+// Remotion's transcribe() takes an AbortSignal, but on abort Node emits an
+// 'error' on the whisper process that nobody listens to, and that crashes the
+// whole program (checked on 4.0.547). So the process is caught as it starts
+// and killed here, and the caller gets an error instead of waiting forever.
+export function withDeadline<T>(exe: string, ms: number, task: () => Promise<T>): Promise<T> {
+  const original = childProcess.spawn;
+  let child: ChildProcess | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      child?.kill();
+      reject(new Error(`распознавание речи не закончилось за ${Math.round(ms / 60_000)} мин и было остановлено`));
+    }, ms);
+    childProcess.spawn = ((command: string, ...rest: unknown[]) => {
+      const spawned = (original as (...args: unknown[]) => ChildProcess)(command, ...rest);
+      if (path.resolve(command) === path.resolve(exe)) {
+        child = spawned;
+        spawned.on("error", reject);
+      }
+      return spawned;
+    }) as typeof original;
+    task().then(resolve, reject);
+  }).finally(() => {
+    clearTimeout(timer);
+    childProcess.spawn = original;
+  });
+}
+
+// Generous for a slow computer: eight times the length of the audio, at least three minutes.
+export const whisperDeadlineMs = (audioSeconds: number) => Math.max(3 * 60_000, 8 * audioSeconds * 1000);
+
+// Runs the tasks it is given one after another; a failed task doesn't stop the line.
+export function oneAtATime() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>) => {
+    const result = tail.then(task);
+    tail = result.catch(() => undefined);
+    return result;
+  };
+}
+
+// Whisper is CPU-heavy, and Remotion writes every result to the same file
+// (<cwd>/tmp.json), so runs go one at a time, whoever asks.
+const whisperTurn = oneAtATime();
+
 // Speech as words, plus the non-speech marks Whisper heard (laughter,
 // shouting, shots), which help find the moment but never reach the screen.
-export async function transcribeClip(wav: string, opts: Config["subtitles"]) {
+export const transcribeClip = (wav: string, opts: Config["subtitles"]) => whisperTurn(() => transcribeNow(wav, opts));
+
+async function transcribeNow(wav: string, opts: Config["subtitles"]) {
   assertWhisperRuns();
   let input = wav;
   if (whisperHome !== root && nonAscii(wav)) {
     input = path.join(whisperWork, `${Date.now()}.wav`);
     copyFileSync(wav, input);
   }
+  // Remotion deletes the result only after a successful run, and takes any
+  // file already there for its own: a stopped run's leftover would be read
+  // as this one's speech.
+  const result = path.join(process.cwd(), "tmp.json");
+  forget(result);
   let output: Awaited<ReturnType<typeof transcribe<true>>>;
   try {
-    output = await transcribe({
-      inputPath: input,
-      whisperPath,
-      whisperCppVersion: WHISPER_VERSION,
-      model: opts.model,
-      modelFolder: whisperPath,
-      tokenLevelTimestamps: true,
-      language: opts.language,
-      printOutput: false,
-      // Remotion passes splitOnWord as "--split-on-word true"; whisper takes
-      // the flag alone and reads "true" as a second input file.
-      additionalArgs: ["--split-on-word"],
-    });
+    // 16 kHz mono 16-bit: 32,000 bytes a second after the header.
+    const seconds = existsSync(input) ? Math.max(0, (statSync(input).size - 44) / 32_000) : 0;
+    output = await withDeadline(whisperExe, whisperDeadlineMs(seconds), () =>
+      transcribe({
+        inputPath: input,
+        whisperPath,
+        whisperCppVersion: WHISPER_VERSION,
+        model: opts.model,
+        modelFolder: whisperPath,
+        tokenLevelTimestamps: true,
+        language: opts.language,
+        printOutput: false,
+        // Remotion passes splitOnWord as "--split-on-word true"; whisper takes
+        // the flag alone and reads "true" as a second input file.
+        additionalArgs: ["--split-on-word"],
+      }),
+    );
+  } catch (error) {
+    forget(result);
+    throw error;
   } finally {
-    if (input !== wav) rmSync(input, { force: true });
+    if (input !== wav) forget(input);
   }
   const { words, sounds } = cleanSpeech(output.transcription);
   output.transcription = words;
