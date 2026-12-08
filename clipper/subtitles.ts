@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import childProcess, { type ChildProcess, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Caption } from "@remotion/captions";
@@ -80,6 +80,35 @@ export async function reinstallKeepingModels(dir: string, install: () => Promise
   }
 }
 
+// A delete that fails (an antivirus holding the file) must not fail a finished job.
+function forget(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Left for the next cleanup.
+  }
+}
+
+// Remotion streams a model straight into ggml-<model>.bin and removes it only
+// when the download throws. Closing the program mid-download leaves a short
+// file, and every later start would fail with "already exists ... but the size
+// is": the file goes and the download starts over, once.
+export async function downloadModel(
+  model: WhisperModel,
+  opts: { folder?: string; download?: typeof downloadWhisperModel; log?: (msg: string) => void } = {},
+) {
+  const { folder = whisperPath, download = downloadWhisperModel, log = console.log } = opts;
+  const get = () => download({ model, folder, printOutput: false, onProgress: undefined });
+  try {
+    return await get();
+  } catch (error) {
+    if (!/already exists at .+, but the size is \d+ bytes/.test((error as Error).message)) throw error;
+    log(`Модель распознавания речи ${model} скачана не до конца: удаляю её и качаю заново`);
+    rmSync(path.join(folder, `ggml-${model}.bin`), { force: true });
+    return get();
+  }
+}
+
 export async function ensureWhisper(model: WhisperModel) {
   if (!existsSync(whisperExe)) {
     console.log("Устанавливаю whisper.cpp для субтитров (один раз, несколько минут)...");
@@ -96,7 +125,7 @@ export async function ensureWhisper(model: WhisperModel) {
       );
     }
   }
-  const { alreadyExisted } = await downloadWhisperModel({ model, folder: whisperPath, printOutput: false, onProgress: undefined });
+  const { alreadyExisted } = await downloadModel(model);
   if (!alreadyExisted) console.log(`Скачал модель распознавания речи ${model}`);
   mkdirSync(whisperWork, { recursive: true });
   if (whisperHome !== root) {
@@ -148,7 +177,7 @@ export async function checkWhisper(opts: Config["subtitles"]) {
   try {
     await transcribeClip(wav, opts);
   } finally {
-    rmSync(wav, { force: true });
+    forget(wav);
   }
 }
 
