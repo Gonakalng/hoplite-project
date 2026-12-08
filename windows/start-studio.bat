@@ -8,15 +8,26 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist node_modules (
-  echo Первый запуск: устанавливаю зависимости, это займёт пару минут...
-  call npx --yes pnpm@10 install
-  if errorlevel 1 goto failed
+node -e "const [a, b] = process.versions.node.split('.').map(Number); process.exit(a >= 24 || (a === 22 && b >= 18) ? 0 : 1)"
+if errorlevel 1 (
+  echo Установленный Node.js слишком старый. Сейчас откроется сайт: скачайте версию LTS, установите поверх старой и запустите этот файл снова.
+  start https://nodejs.org/
+  pause
+  exit /b 1
+)
+rem Ставит зависимости заново после нового архива или прерванной установки. Если всё на месте, это секунды.
+set HAD_MODULES=0
+if exist node_modules set HAD_MODULES=1
+if "%HAD_MODULES%"=="0" echo Первый запуск: устанавливаю зависимости, это займёт пару минут...
+call npx --yes pnpm@10 install
+if errorlevel 1 (
+  if "%HAD_MODULES%"=="0" goto failed
+  echo Не получилось проверить зависимости, запускаю с теми, что уже установлены.
 )
 echo Запускаю Remotion Studio. Она откроется в браузере. Чтобы остановить, закройте это окно.
 call npx --yes pnpm@10 dev
 goto end
 :failed
-echo Не получилось установить зависимости. Пришлите скриншот этого окна.
+echo Не получилось установить зависимости. Проверьте интернет и запустите этот файл снова. Если не поможет, пришлите скриншот этого окна.
 :end
 pause
