@@ -26,7 +26,7 @@ import { checkWhisper, ensureWhisper } from "./subtitles.ts";
 import { ensureTools, type Tools } from "./tools.ts";
 import { tiktokConnected, uploadToTiktok } from "./tiktok.ts";
 import { uploadToYoutube, youtubeCredentials } from "./youtube.ts";
-import { listViewerClips, ViewerClips, type ViewerMoment } from "./viewers.ts";
+import { listViewerClips, type ViewerClip, ViewerClips, type ViewerMoment } from "./viewers.ts";
 
 // How often Twitch is asked which clips viewers made.
 const VIEWER_CLIPS_MS = 60_000;
@@ -38,6 +38,18 @@ const VIEWER_CLIPS_MS = 60_000;
 // moments still counted and be passed over whole.
 const VIEWER_MOMENTS = 2;
 const VIEWER_MOMENTS_MS = 8 * 60_000;
+const VIEWER_LIMIT = `по клипам зрителей не больше ${VIEWER_MOMENTS} за одно обновление списка`;
+// A moment several viewers clipped that came when the limit was used up waits
+// this long for a free place: until the window that passed it over is gone
+// and the list has been read after that.
+const VIEWER_WAIT_MS = VIEWER_MOMENTS_MS + 2 * VIEWER_CLIPS_MS;
+const VIEWER_WAIT_VOTES = 2;
+// A viewer's clip reaches the program this long after its moment at most:
+// Twitch's ten minutes, the minute between reads and the read itself.
+const VIEWER_LATE_MS = 12 * 60_000;
+// yt-dlp reading a big channel's clip list takes ten seconds and a good part
+// of a processor core, so only a few channels are read at the same time.
+const VIEWER_READS = 3;
 
 export type Platform = "youtube" | "tiktok";
 
@@ -52,6 +64,30 @@ export function sessionAt(segments: Segment[], at: number): number | null {
   const inside = segments.find((s) => s.wallStart <= at && at < s.wallEnd);
   const segment = inside ?? segments.filter((s) => s.wallStart <= at).at(-1) ?? segments[0];
   return segment ? segment.session : null;
+}
+
+// Whether the moment itself is in the recording, not only what came before a
+// break it fell into. Segment times are off by a second or so, hence the margin.
+export function recordedAt(segments: Segment[], at: number) {
+  return segments.some((s) => s.wallStart - 3000 <= at && at < s.wallEnd + 3000);
+}
+
+// Runs at most `n` of the jobs given to it at a time; the rest wait their turn.
+export function limiter(n: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(job: () => Promise<T>): Promise<T> => {
+    // A finished job hands its place straight to the next one in line.
+    if (active >= n) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      return await job();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
 }
 
 class ChannelRunner {
@@ -86,10 +122,11 @@ class ChannelRunner {
       const { detector, clip } = this.config;
       if (!detector.audio.enabled && !clip.smartCut) return;
       meanVolume(tools.ffmpeg, segment.file).then(
-        (db) => {
-          const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
-          if (trigger) this.clip(trigger);
-        },
+        (db) =>
+          this.guard("громкость", () => {
+            const trigger = this.detector.addLoudness(db, (segment.wallStart + segment.wallEnd) / 2);
+            if (trigger) this.clip(trigger);
+          }),
         (error) => {
           if (this.volumeFailed) return;
           this.volumeFailed = true;
@@ -102,24 +139,30 @@ class ChannelRunner {
     // Chat is always read on Twitch, so turning chat detection on in the
     // panel works at once; the detector ignores it while it's off.
     const login = twitchLogin(channel);
+    this.twitch = login !== null;
     if (login) {
       watchTwitchChat(login, (text, at, user) => this.detector.addChatMessage(text, at, user), this.log, signal);
       const timer = setInterval(() => {
-        this.detector.trimChat(Date.now());
-        if (!this.recorder.live) return;
-        const trigger = this.detector.tickChat(Date.now());
-        if (trigger) this.clip(trigger);
+        this.guard("чат", () => {
+          this.detector.trimChat(Date.now());
+          if (!this.recorder.live) return;
+          const trigger = this.detector.tickChat(Date.now());
+          if (trigger) this.clip(trigger);
+        });
       }, 1000);
       signal.addEventListener("abort", () => clearInterval(timer));
       void this.watchViewerClips(login, tools.ytDlp, signal);
     }
     const round = setInterval(() => {
-      if (Date.now() - this.roundStarted >= this.config.select.roundMinutes * 60_000) this.endRound();
+      this.guard("отбор", () => {
+        if (Date.now() - this.roundStarted >= this.config.select.roundMinutes * 60_000) this.endRound();
+      });
     }, 30_000);
     signal.addEventListener("abort", () => clearInterval(round));
     this.recorderDone = this.recorder.run(signal);
   }
 
+  private twitch: boolean;
   private lastSession = 0;
   private lastSegmentEnd = 0;
   private volumeFailed = false;
@@ -128,6 +171,22 @@ class ChannelRunner {
   private stopped: Promise<void> | null = null;
 
   log = (message: string) => this.app.log(this.name, message);
+
+  // Work started by a timer or a finished read has nobody to catch what it
+  // throws (a full disk, a file the antivirus holds), and an error nobody
+  // catches stops the whole program. The same error is logged once a minute.
+  private guard(what: string, work: () => void) {
+    try {
+      work();
+    } catch (error) {
+      const message = `ошибка (${what}): ${(error as Error).message}`;
+      const now = Date.now();
+      if (message === this.guarded.message && now - this.guarded.at < 60_000) return;
+      this.guarded = { message, at: now };
+      this.log(message);
+    }
+  }
+  private guarded = { message: "", at: 0 };
 
   // Common settings with this streamer's own on top. Looked up each time:
   // saving settings replaces the channel objects in the config.
@@ -143,11 +202,12 @@ class ChannelRunner {
     this.controller.abort();
     const dropped = this.waiting.splice(0);
     for (const item of dropped) item.release();
+    for (const moment of this.viewerWaiting.splice(0)) moment.release();
     if (dropped.length) this.log(`остановлен: не вырезаю моменты из очереди (${dropped.length})`);
     this.stopped = (async () => {
       await this.working;
       // What was collected so far still gets its round.
-      this.endRound();
+      this.endRound(true);
       // Give ffmpeg a moment to close its files before removing them.
       await Promise.race([this.recorderDone, new Promise((r) => setTimeout(r, 10_000).unref())]);
       rmSync(this.dir, { recursive: true, force: true });
@@ -178,12 +238,30 @@ class ChannelRunner {
   private working: Promise<void> | null = null;
   private roundStarted = Date.now();
 
-  // Compares the moments collected this round and keeps only the best.
-  endRound() {
-    this.roundStarted = Date.now();
+  // Whether viewers' clips of this channel are read.
+  private get viewerClips() {
+    return this.twitch && this.config.detector.viewerClips.enabled;
+  }
+
+  // When the round that judges a clip of the moment at `at` ends. Viewers'
+  // clips of a moment keep coming for ten minutes after it, so a clip that
+  // young waits for the round after: judged at once, it would be kept or
+  // removed without their votes.
+  private judgedAt(at: number, roundEnd: number) {
+    const round = this.config.select.roundMinutes * 60_000;
+    let end = roundEnd;
+    if (this.viewerClips) while (at > end - VIEWER_LATE_MS) end += round;
+    return end;
+  }
+
+  // Compares the moments collected this round and keeps only the best. When
+  // the channel is stopped there is no next round: everything is judged.
+  endRound(last = false) {
+    const now = Date.now();
+    this.roundStarted = now;
     const config = this.config;
     const candidates = this.app.clips.clips
-      .filter((c) => c.channel === this.name && c.candidate)
+      .filter((c) => c.channel === this.name && c.candidate && (last || this.judgedAt(Date.parse(c.at), now) <= now))
       .map((c) => ({ ...c, score: c.score ?? 0 }));
     if (candidates.length === 0) return;
     const { keep, drop } = pickBest(candidates, config.select.bestPerRound, config.select.minScore);
@@ -223,77 +301,144 @@ class ChannelRunner {
     return this.viewers.count(at - preRollSeconds * 1000, at + postRollSeconds * 1000);
   }
 
-  // Asks once a minute which clips viewers made, while the stream is on.
+  // Asks once a minute which clips viewers made, while there is a recording
+  // they can point into: the stream is on, or ended so recently that the
+  // clips of its last minutes are still to come.
   private async watchViewerClips(login: string, ytDlp: string, signal: AbortSignal) {
     let failed = false;
+    // Channels started together don't all ask in the same second: each has
+    // its own place in the minute, worked out from its name.
+    await sleep([...login].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % VIEWER_CLIPS_MS, 0), signal);
     while (!signal.aborted) {
       await sleep(VIEWER_CLIPS_MS, signal);
-      if (signal.aborted || !this.recorder.live || !this.config.detector.viewerClips.enabled) continue;
-      let clips;
+      if (signal.aborted) break;
+      // Without a fresh list the moments that wait can only run out of time.
+      const idle = () => this.guard("клипы зрителей", () => this.expireViewerWaiting(Date.now()));
+      const recent = Date.now() - this.lastSegmentEnd < this.app.config.bufferMinutes * 60_000;
+      if ((!this.recorder.live && !recent) || !this.config.detector.viewerClips.enabled) {
+        idle();
+        continue;
+      }
+      let clips: ViewerClip[];
       try {
-        clips = await listViewerClips(ytDlp, login);
+        clips = await this.app.viewerRead(() => listViewerClips(ytDlp, login));
       } catch (error) {
         // Not an official Twitch interface: it can stop working any day.
         if (!failed) this.log(`не удалось узнать клипы зрителей, пока работаю без них: ${(error as Error).message}`);
         failed = true;
+        idle();
         continue;
       }
       if (signal.aborted) break;
       if (failed) this.log("клипы зрителей снова читаются");
       failed = false;
-      this.viewerMoments(this.viewers.add(clips, Date.now()));
+      this.guard("клипы зрителей", () => this.viewerMoments(this.viewers.add(clips, Date.now())));
+    }
+  }
+
+  // Moments several viewers clipped that the limit passed over. Their part
+  // of the recording stays on disk while they wait for a free place.
+  private viewerWaiting: (ViewerMoment & { until: number; release: () => void })[] = [];
+
+  private expireViewerWaiting(now: number) {
+    const expired = this.viewerWaiting.filter((m) => now >= m.until);
+    if (expired.length === 0) return;
+    this.viewerWaiting = this.viewerWaiting.filter((m) => now < m.until);
+    for (const moment of expired) {
+      moment.release();
+      this.log(`не дождался места для момента зрителей${moment.title ? ` «${moment.title}»` : ""}: ${VIEWER_LIMIT}`);
     }
   }
 
   // Viewers clipped these moments. A clip of one that waits in this round's
   // selection gets their vote; one the rules passed on as weak is cut after
   // all; one nobody noticed becomes a moment of its own. When there are more
-  // new ones than may be cut, those clipped by the most viewers go first.
+  // new ones than may be cut, those clipped by the most viewers go first. The
+  // list reaches the program in pieces, so a moment several viewers clipped
+  // that came after the places were taken waits for the next free one.
   private viewerMoments(moments: ViewerMoment[]) {
     const recordedFrom = this.recorder.segments[0]?.wallStart ?? Infinity;
     const cooldown = this.config.detector.cooldownSeconds * 1000;
     const now = Date.now();
     this.viewerTaken = this.viewerTaken.filter((taken) => taken > now - VIEWER_MOMENTS_MS);
-    const ranked = moments
+    const waited = this.viewerWaiting;
+    const fresh = moments
       // Clipped before this recording began: nothing to cut it from.
       .filter((m) => m.at >= recordedFrom)
+      // More clips of a moment that waits already: they count as its votes.
+      .filter((m) => !waited.some((w) => Math.abs(m.at - w.at) < cooldown))
+      .map((m) => ({ ...m, until: now + VIEWER_WAIT_MS, release: null as (() => void) | null }));
+    const ranked = [...waited, ...fresh]
       .map((m) => ({ ...m, votes: this.votes(m.at) }))
-      .sort((a, b) => b.votes - a.votes);
+      .sort((a, b) => b.votes - a.votes || a.at - b.at);
+    const waiting: typeof waited = [];
     const skipped: number[] = [];
-    for (const { at, title } of ranked) {
-      const near = (other: number) => Math.abs(at - other) < cooldown;
-      const made = this.app.clips.clips.find((c) => c.channel === this.name && c.candidate && near(Date.parse(c.at)));
-      if (made) {
-        const votes = this.votes(Date.parse(made.at));
-        if (made.score === undefined || votes <= (made.viewers ?? 0)) continue;
-        const { score, why } = withViewers({ score: made.score, why: made.why ?? [] }, votes, made.viewers ?? 0);
-        this.log(`зрители тоже вырезали «${made.title ?? made.file}»: оценка ${made.score} → ${score}`);
-        this.app.clips.update(made.id, { score, why, viewers: votes });
-        this.app.changed();
-        continue;
-      }
-      const weak = this.weak.findIndex(near);
-      // Cut already, being cut, or passed over a moment ago.
-      if ((weak < 0 && this.detector.isTaken(at)) || skipped.some(near)) continue;
-      if (this.viewerTaken.length >= VIEWER_MOMENTS) {
-        skipped.push(at);
-        continue;
-      }
-      const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
-      const trigger = weak >= 0 ? { at: this.weak.splice(weak, 1)[0], reason, past: true } : this.detector.external(at, reason);
-      if (!trigger) continue;
-      this.viewerTaken.push(now);
+    let passed = 0;
+    let i = 0;
+    try {
+      for (; i < ranked.length; i++) this.viewerMoment(ranked[i], { now, skipped, waiting, pass: () => passed++ });
+    } finally {
+      // An error (the clip list can't be saved, say) must not lose the hold
+      // of a moment it didn't get to: that part of the recording would stay
+      // on disk for good.
+      const undone = ranked.slice(i).flatMap(({ at, title, until, release }) => (release ? [{ at, title, until, release }] : []));
+      this.viewerWaiting = [...waiting, ...undone];
+    }
+    if (passed) this.log(`зрители вырезали ещё моментов: ${passed}. Не режу их: ${VIEWER_LIMIT}`);
+  }
+
+  private viewerMoment(
+    { at, title, votes, until, release }: ViewerMoment & { votes: number; until: number; release: (() => void) | null },
+    pass: { now: number; skipped: number[]; waiting: ChannelRunner["viewerWaiting"]; pass: () => void },
+  ) {
+    const config = this.config;
+    const cooldown = config.detector.cooldownSeconds * 1000;
+    const near = (other: number) => Math.abs(at - other) < cooldown;
+    const made = this.app.clips.clips.find((c) => c.channel === this.name && c.candidate && near(Date.parse(c.at)));
+    if (made) {
+      release?.();
+      const counted = this.votes(Date.parse(made.at));
+      if (made.score === undefined || counted <= (made.viewers ?? 0)) return;
+      const { score, why } = withViewers({ score: made.score, why: made.why ?? [] }, counted, made.viewers ?? 0);
+      this.log(`зрители тоже вырезали «${made.title ?? made.file}»: оценка ${made.score} → ${score}`);
+      this.app.clips.update(made.id, { score, why, viewers: counted });
+      this.app.changed();
+      return;
+    }
+    const weak = this.weak.findIndex(near);
+    // Cut already, being cut, fallen into a break in the recording, or
+    // passed over a moment ago.
+    if ((weak < 0 && (this.detector.isTaken(at) || !recordedAt(this.recorder.segments, at))) || pass.skipped.some(near)) {
+      release?.();
+      return;
+    }
+    if (this.viewerTaken.length >= VIEWER_MOMENTS) {
+      pass.skipped.push(at);
+      const name = title ? ` «${title}»` : "";
+      if (votes >= VIEWER_WAIT_VOTES && pass.now < until) {
+        if (!release) this.log(`зрители вырезали ещё момент${name} (клипов зрителей: ${votes}). Вырежу его, когда освободится место: ${VIEWER_LIMIT}`);
+        pass.waiting.push({ at, title, until, release: release ?? this.recorder.hold(at - config.clip.preRollSeconds * 1000) });
+      } else if (release) {
+        release();
+        this.log(`не дождался места для момента зрителей${name}: ${VIEWER_LIMIT}`);
+      } else pass.pass();
+      return;
+    }
+    const reason = title ? `зритель сделал клип «${title}»` : "зритель сделал клип";
+    const trigger = weak >= 0 ? { at: this.weak.splice(weak, 1)[0], reason, past: true } : this.detector.external(at, reason);
+    if (trigger) {
+      this.viewerTaken.push(pass.now);
       this.clip(trigger);
     }
-    if (skipped.length) {
-      this.log(`зрители вырезали ещё моментов: ${skipped.length}. Не режу их: по клипам зрителей не больше ${VIEWER_MOMENTS} за одно обновление списка`);
-    }
+    // The clip keeps its own part of the recording from here on.
+    release?.();
   }
   // When the viewer moments of the last few minutes were taken.
   private viewerTaken: number[] = [];
 
+  // A moment reported late is cut from what is on disk, stream or no stream.
   private clip(trigger: Trigger, manual = false) {
-    if (this.stopping || !this.recorder.live) return;
+    if (this.stopping || (!this.recorder.live && !trigger.past)) return;
     const release = this.recorder.hold(trigger.at - this.config.clip.preRollSeconds * 1000);
     const moment = { trigger, manual, release };
     if (this.working) {
@@ -407,9 +552,10 @@ class ChannelRunner {
       this.decide(`сделал клип «${title ?? "без названия"}»${judgement ? ` (оценка ${judgement.score})` : ""}`);
       // Found by the program: waits for the end of the round to be compared.
       const candidate = config.select.enabled && !manual;
+      const judged = this.judgedAt(trigger.at, this.roundStarted + config.select.roundMinutes * 60_000);
       this.log(
         `клип готов: ${file} (${Math.round(duration)} с)` +
-          (candidate ? `, в отборе, итог через ${Math.max(1, Math.round((this.roundStarted + config.select.roundMinutes * 60_000 - Date.now()) / 60_000))} мин` : ""),
+          (candidate ? `, в отборе, итог через ${Math.max(1, Math.round((judged - Date.now()) / 60_000))} мин` : ""),
       );
       const id = `${this.name}-${trigger.at}`;
       this.app.clips.add({
@@ -529,13 +675,14 @@ export class ClipperApp {
 
   constructor(config: Config) {
     this.config = config;
-    // Segments left from the last run are useless and can be large.
-    rmSync(path.join(this.workDir, "buffer"), { recursive: true, force: true });
     const clipsDir = path.join(this.workDir, "clips");
     mkdirSync(clipsDir, { recursive: true });
     this.clips = new ClipStore(clipsDir);
     this.bench = { running: false, result: loadBench(this.workDir), error: null };
   }
+
+  // Reads of viewers' clip lists, a few channels at a time.
+  viewerRead = limiter(VIEWER_READS);
 
   // The last measurement of this computer, and whether one is running now.
   bench: { running: boolean; result: Bench | null; error: string | null };
@@ -560,9 +707,14 @@ export class ClipperApp {
     })
       .then(
         (result) => {
-          saveBench(this.workDir, result);
+          // The result is shown even when it can't be written down.
           this.bench = { running: false, result, error: null };
-          this.log(null, "Замер готов, результат в настройках");
+          try {
+            saveBench(this.workDir, result);
+            this.log(null, "Замер готов, результат в настройках");
+          } catch (error) {
+            this.log(null, `Замер готов, результат в настройках. Сохранить его на диск не удалось, после перезапуска он пропадёт: ${(error as Error).message}`);
+          }
         },
         (error) => {
           this.bench = { ...this.bench, running: false, error: (error as Error).message };
@@ -666,6 +818,15 @@ export class ClipperApp {
   // watching. The panel is already up meanwhile and shows the progress.
   async start() {
     try {
+      // Segments left from the last run are useless and can be large. Done
+      // here, not when the program is only being set up: by now the panel has
+      // its port, so this is not a second copy wiping the recording of the
+      // one already running.
+      try {
+        rmSync(path.join(this.workDir, "buffer"), { recursive: true, force: true });
+      } catch (error) {
+        this.log(null, `Не удалось убрать старую запись из папки buffer, она займёт место на диске: ${(error as Error).message}`);
+      }
       this.setStage("Проверяю ffmpeg и yt-dlp (в первый раз скачиваются)...");
       this.tools = await ensureTools();
       if (this.needsSpeech()) {
@@ -791,6 +952,8 @@ export class ClipperApp {
     const settings = normalizeChannelSettings(input);
     if (Object.keys(settings).length) channel.settings = settings;
     else delete channel.settings;
+    // Viewers' clips or longer clips for this streamer may need a longer recording.
+    this.config.bufferMinutes = normalizeConfig(this.config).bufferMinutes;
     const runner = this.channels.get(name);
     runner?.detector.setOptions(runner.config.detector);
     saveConfig(this.config);

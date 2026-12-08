@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ClipperApp, sessionAt } from "./app.ts";
+import { ClipperApp, limiter, recordedAt, sessionAt } from "./app.ts";
 import { type ChannelConfig, normalizeConfig } from "./config.ts";
 import type { Segment } from "./recorder.ts";
 import type { ViewerClips, ViewerMoment } from "./viewers.ts";
@@ -66,10 +66,14 @@ test("speech is needed whenever any clip would be transcribed", () => {
 });
 
 type Runner = {
-  recorder: { segments: Segment[]; live: boolean; session: number };
+  recorder: { segments: Segment[]; live: boolean; session: number; holds: Set<{ since: number }> };
   weak: number[];
   viewers: ViewerClips;
+  viewerWaiting: { at: number; title: string }[];
+  twitch: boolean;
   viewerMoments(moments: ViewerMoment[]): void;
+  expireViewerWaiting(now: number): void;
+  endRound(last?: boolean): void;
   stop(): Promise<void>;
 };
 const MIN = 60_000;
