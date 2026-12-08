@@ -230,6 +230,12 @@ test("with viewer clips on for a Twitch channel the recording reaches back past 
   );
 });
 
+test("disk limits have defaults and stay within what makes sense", () => {
+  assert.deepEqual(normalizeConfig({}).storage, { archiveGb: 50, sourceDays: 7 });
+  assert.deepEqual(normalizeConfig({ storage: { archiveGb: 0, sourceDays: -3 } }).storage, { archiveGb: 1, sourceDays: 0 });
+  assert.deepEqual(normalizeConfig({ storage: null }).storage, { archiveGb: 50, sourceDays: 7 });
+});
+
 test("viewer clips are looked up unless turned off, for everyone or for one streamer", () => {
   assert.equal(normalizeConfig({}).detector.viewerClips.enabled, true);
   assert.equal(normalizeConfig({ detector: { viewerClips: null } }).detector.viewerClips.enabled, true);

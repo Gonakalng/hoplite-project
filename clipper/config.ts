@@ -196,6 +196,13 @@ export type Config = {
     url: string;
     model: string;
   };
+  // How much disk the clipper may take beyond the finished clips.
+  storage: {
+    // Recorded stream kept for the second pass and for checking, all channels together.
+    archiveGb: number;
+    // How long a clip's source and editing decisions are kept for the editor.
+    sourceDays: number;
+  };
 };
 
 export const defaults: Config = {
@@ -237,6 +244,7 @@ export const defaults: Config = {
   },
   select: { enabled: true, roundMinutes: 10, bestPerRound: 2, minScore: 4, publishScore: 7 },
   ai: { enabled: false, engine: "builtin", url: "http://127.0.0.1:1234/v1", model: "qwen2.5-7b-instruct" },
+  storage: { archiveGb: 50, sourceDays: 7 },
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -444,6 +452,10 @@ export function normalizeConfig(input: unknown): Config {
       engine: oneOf(c.ai.engine, ["builtin", "lmstudio"], d.ai.engine),
       url: aiUrl(c.ai.url) ?? d.ai.url,
       model: str(c.ai.model, d.ai.model, 200).trim() || d.ai.model,
+    },
+    storage: {
+      archiveGb: num(c.storage.archiveGb, d.storage.archiveGb, 1, 2000),
+      sourceDays: num(c.storage.sourceDays, d.storage.sourceDays, 0, 365),
     },
   };
   // Recording must keep a whole clip, with a minute to spare.
