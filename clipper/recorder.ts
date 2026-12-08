@@ -186,8 +186,14 @@ export class Recorder {
   async run(signal: AbortSignal) {
     let waitingLogged = false;
     let reconnectMs = 0;
+    // The address the stream is being read from. It is used again after a
+    // break: asking for a new one starts a new viewing, and Twitch may open
+    // every viewing with half a minute of ads, at the end of which ffmpeg
+    // stops writing. A channel like that would never get past the ads; the
+    // same address carries on from where the stream is now.
+    let url: string | null = null;
     while (!signal.aborted) {
-      const url = await this.streamUrl();
+      url ??= await this.streamUrl();
       // The channel may have been removed while yt-dlp was looking it up.
       if (signal.aborted) break;
       this.offline = !url;
@@ -203,15 +209,22 @@ export class Recorder {
       const session = ++this.session;
       this.log(`стрим идёт, записываю (сеанс ${session})`);
       const startedAt = Date.now();
+      const before = this.recorded;
       const stalled = await this.record(url, session, signal);
       this.live = false;
+      // An address that gave nothing is used up: the stream ended or the address expired.
+      if (this.recorded === before) url = null;
       if (!signal.aborted) {
         if (!stalled) this.log("поток оборвался, переподключаюсь");
         reconnectMs = reconnectDelay(reconnectMs, Date.now() - startedAt);
-        await sleep(reconnectMs, signal);
+        await sleep(reconnectMs * this.waitScale, signal);
       }
     }
   }
+  // Segments recorded since the program started.
+  private recorded = 0;
+  // Tests shorten the pause between sessions.
+  private waitScale = 1;
 
   // Resolves with true when ffmpeg was stopped because the stream stalled.
   private async record(url: string, session: number, signal: AbortSignal): Promise<boolean> {
@@ -269,6 +282,7 @@ export class Recorder {
       if (found.length) lastSegmentAt = now;
       for (const segment of found) {
         this.live = true;
+        this.recorded++;
         this.segments.push(segment);
         this.onSegment(segment);
       }

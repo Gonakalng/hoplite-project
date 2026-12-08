@@ -351,6 +351,70 @@ test("a pause of this program does not make a healthy ffmpeg look stalled", unix
   }
 });
 
+// Twitch can open every new viewing with ads that end in a jump ffmpeg stops
+// at; only the address already in use gets past them.
+test("after a break the stream is read from the same address, and a new one is asked for only when that gives nothing", unix, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "recorder-"));
+  const script = (name: string, body: string) => {
+    const file = path.join(dir, name);
+    writeFileSync(file, `#!${process.execPath}\n${body}`);
+    chmodSync(file, 0o755);
+    return file;
+  };
+  const lookups = path.join(dir, "lookups");
+  const runs = path.join(dir, "runs");
+  const tools = {
+    // Every lookup gives another address.
+    ytDlp: script(
+      "fake-yt-dlp",
+      `
+      const fs = require("node:fs");
+      fs.appendFileSync(${JSON.stringify(lookups)}, "x");
+      process.stdout.write("http://fake/" + fs.readFileSync(${JSON.stringify(lookups)}, "utf8").length + "\\n");
+      `,
+    ),
+    // The first run records two segments and drops, the second gets nothing
+    // from the address, later ones record until stopped.
+    ffmpeg: script(
+      "fake-ffmpeg",
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const args = process.argv.slice(2);
+      const list = args[args.indexOf("-segment_list") + 1];
+      const pattern = args[args.length - 1];
+      fs.appendFileSync(${JSON.stringify(runs)}, args[args.indexOf("-i") + 1] + "\\n");
+      const run = fs.readFileSync(${JSON.stringify(runs)}, "utf8").trim().split("\\n").length;
+      let n = 0;
+      function emit() {
+        const file = pattern.replace("%06d", String(n).padStart(6, "0"));
+        fs.writeFileSync(file, "x");
+        fs.appendFileSync(list, path.basename(file) + "," + n * 2 + ".0," + (n * 2 + 2) + ".0\\n");
+        n++;
+      }
+      if (run === 1) { emit(); emit(); process.exit(0); }
+      if (run === 2) process.exit(1);
+      emit();
+      const timer = setInterval(emit, 100);
+      process.stdin.on("data", () => { clearInterval(timer); process.exit(0); });
+      `,
+    ),
+  };
+  const recorder = new Recorder("https://example.com/live", dir, tools, { bufferMinutes: 2, quality: "best", segmentSeconds: 2 } as Config, () => {}, () => {});
+  (recorder as unknown as { waitScale: number }).waitScale = 0.01;
+  const controller = new AbortController();
+  const done = recorder.run(controller.signal);
+  try {
+    await until(() => recorder.session === 3 && recorder.live, 15_000);
+  } finally {
+    controller.abort();
+    await done;
+  }
+  assert.deepEqual(readFileSync(runs, "utf8").trim().split("\n"), ["http://fake/1", "http://fake/1", "http://fake/2"]);
+  assert.equal(readFileSync(lookups, "utf8").length, 2);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 async function until(check: () => boolean, ms = 5000) {
   const end = Date.now() + ms;
   while (!check()) {
