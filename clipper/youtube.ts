@@ -89,12 +89,20 @@ async function accessToken(creds: NonNullable<ReturnType<typeof youtubeCredentia
   return json.access_token;
 }
 
-// Resumable upload, the API's recommended way to send video files.
+export type YoutubeMeta = { title: string; description: string; tags: string[]; privacy: Privacy };
+
 // Returns the new video's id.
-export async function uploadToYoutube(
+export async function uploadToYoutube(file: string, meta: YoutubeMeta) {
+  return (await uploadToYoutubeDetailed(file, meta)).id;
+}
+
+// Resumable upload, the API's recommended way to send video files. YouTube
+// makes videos from unverified API projects private whatever was asked, so
+// `privacyStatus` is what was really applied (when the answer says).
+export async function uploadToYoutubeDetailed(
   file: string,
-  meta: { title: string; description: string; tags: string[]; privacy: Privacy },
-) {
+  meta: YoutubeMeta,
+): Promise<{ id: string; privacyStatus?: string }> {
   const creds = youtubeCredentials();
   if (!creds) throw new Error("YouTube не подключён: подключите его в панели, в настройках публикации");
   const token = await accessToken(creds);
@@ -130,7 +138,7 @@ export async function uploadToYoutube(
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "video/mp4" },
     body: video,
   });
-  const json = (await upload.json()) as { id?: string; error?: { message: string } };
+  const json = (await upload.json()) as { id?: string; status?: { privacyStatus?: string }; error?: { message: string } };
   if (!json.id) throw new Error(`Загрузка на YouTube не удалась: ${json.error?.message ?? upload.status}`);
-  return json.id;
+  return { id: json.id, privacyStatus: json.status?.privacyStatus };
 }
