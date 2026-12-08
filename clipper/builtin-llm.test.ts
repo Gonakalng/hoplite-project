@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
@@ -173,4 +174,79 @@ test("when the second part fails the first is kept, is not offered as a model, a
   } finally {
     server.close();
   }
+});
+
+// The engine is a zip on Windows, unpacked by PowerShell; here it is a tar.gz.
+const unix = { skip: process.platform === "win32" };
+
+// Downloads `archive` from a local server and points the engine at a new folder.
+async function engineFrom(archive: Buffer | string) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "engine-"));
+  dirs.push(dir);
+  const server = createServer((req, res) => res.end(archive));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const models = path.join(dir, "models");
+  mkdirSync(models);
+  writeFileSync(path.join(models, "ok.gguf"), "x");
+  const home = path.join(dir, "llama.cpp");
+  Object.assign(settings, {
+    toolsDir: path.join(dir, "tools"),
+    programUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    home,
+    exe: path.join(home, "llama-server"),
+    modelsDir: models,
+    modelFolders: () => [models],
+    port: await freePort(),
+    idleMs: 400,
+    startTimeoutMs: 20_000,
+  });
+  return { dir, home, close: () => server.close() };
+}
+
+test("unpacking the engine leaves the program responsive, then the unpacked server starts", unix, async () => {
+  const src = path.join(os.tmpdir(), `engine-src-${process.pid}`);
+  dirs.push(src);
+  mkdirSync(path.join(src, "build"), { recursive: true });
+  writeFileSync(path.join(src, "build", "llama-server"), fakeServer, { mode: 0o755 });
+  const packed = path.join(src, "engine.tar.gz");
+  assert.equal(spawnSync("tar", ["-czf", packed, "-C", src, "build"]).status, 0);
+  const engine = await engineFrom(readFileSync(packed));
+  // A slow unpack, as a big zip behind a virus scan is.
+  const bin = path.join(engine.dir, "bin");
+  mkdirSync(bin);
+  const realTar = spawnSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(path.join(bin, "tar"), `#!/bin/sh\nsleep 1\nexec ${realTar} "$@"\n`, { mode: 0o755 });
+  const path0 = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${path0}`;
+  const lines: string[] = [];
+  let longestGap = 0;
+  let last = Date.now();
+  const watch = setInterval(() => {
+    longestGap = Math.max(longestGap, Date.now() - last);
+    last = Date.now();
+  }, 20);
+  try {
+    assert.equal(await ensureBuiltin("x", (m) => lines.push(m)), "ok.gguf");
+  } finally {
+    clearInterval(watch);
+    process.env.PATH = path0;
+    engine.close();
+  }
+  assert.ok(longestGap < 500, `the program stood still for ${longestGap} ms`);
+  assert.match(lines[0], /Скачиваю движок нейросети/);
+  assert.ok(existsSync(path.join(engine.home, "llama-server")));
+  // Neither the archive nor the unpacking folder stays behind.
+  assert.deepEqual(readdirSync(path.join(engine.dir, "tools")), []);
+});
+
+test("an engine archive that can't be unpacked is a readable error and leaves nothing behind", unix, async () => {
+  const engine = await engineFrom("this is not an archive");
+  try {
+    await assert.rejects(ensureBuiltin("x", () => {}), /не распаковался движок нейросети/);
+  } finally {
+    engine.close();
+  }
+  assert.deepEqual(readdirSync(path.join(engine.dir, "tools")), []);
+  assert.equal(existsSync(engine.home), false);
+  assert.equal(builtinRunning(), false);
 });
