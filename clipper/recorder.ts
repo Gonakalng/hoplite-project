@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
+import { closeSync, openSync, readSync, rmSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import type { Config } from "./config.ts";
 import { run, type Tools } from "./tools.ts";
@@ -28,6 +29,82 @@ export const sleep = (ms: number, signal: AbortSignal) =>
 const STALL_MS = 30_000;
 // How long ffmpeg gets to finish after "q" before it is killed.
 const STOP_GRACE_MS = 5_000;
+const RECONNECT_MS = 5_000;
+const MAX_RECONNECT_MS = 60_000;
+// A session shorter than this counts as a quick failure.
+const HEALTHY_SESSION_MS = 60_000;
+
+// Wait before reconnecting: the usual one after a session that lasted, and
+// doubling after quick failures so a broken stream is not hammered forever.
+export function reconnectDelay(previousMs: number, sessionMs: number) {
+  if (sessionMs >= HEALTHY_SESSION_MS || previousMs === 0) return RECONNECT_MS;
+  return Math.min(previousMs * 2, MAX_RECONNECT_MS);
+}
+
+// yt-dlp returns separate video and audio URLs (YouTube) on two lines; the
+// first one is used. Windows line endings must not stay in the URL.
+export function firstUrl(stdout: string) {
+  return stdout.trim().split(/\r?\n/)[0].trim() || null;
+}
+
+// ffmpeg children must not outlive the program, whatever ends it.
+const children = new Set<ChildProcess>();
+
+export function trackChild(child: ChildProcess) {
+  children.add(child);
+  const forget = () => children.delete(child);
+  child.once("exit", forget);
+  child.once("error", forget);
+  return child;
+}
+
+export function killTrackedChildren() {
+  for (const child of children) child.kill();
+}
+
+process.on("exit", killTrackedChildren);
+
+// Reads the complete lines appended to `file` after byte `offset`. A last
+// line without its newline is still being written and is left for the next call.
+export function readNewLines(file: string, offset: number) {
+  const none = { lines: [] as string[], offset };
+  let fd: number | undefined;
+  try {
+    const size = statSync(file).size;
+    if (size <= offset) return none;
+    fd = openSync(file, "r");
+    const chunk = Buffer.alloc(size - offset);
+    const read = readSync(fd, chunk, 0, chunk.length, offset);
+    const end = chunk.subarray(0, read).lastIndexOf(0x0a);
+    if (end < 0) return none;
+    return {
+      lines: chunk.subarray(0, end).toString("utf8").split(/\r?\n/).filter(Boolean),
+      offset: offset + end + 1,
+    };
+  } catch {
+    // Missing before ffmpeg creates it, or locked for a moment on Windows.
+    return none;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// Turns "name,start,end" rows into segments. Rows found in one poll are laid
+// out back to back, so their wall times never overlap: the newest ends at
+// `now` and each earlier one ends where the next one starts.
+export function layoutSegments(lines: string[], dir: string, session: number, now: number) {
+  const segments: Segment[] = [];
+  let wallEnd = now;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const [name, start, end] = lines[i].split(",");
+    const seconds = Number(end) - Number(start);
+    if (!name || !Number.isFinite(seconds)) continue;
+    const wallStart = wallEnd - seconds * 1000;
+    segments.unshift({ file: path.join(dir, name), session, wallStart, wallEnd });
+    wallEnd = wallStart;
+  }
+  return segments;
+}
 
 // Keeps the last few minutes of a live stream on disk as short .ts segments,
 // reconnecting whenever the stream drops or goes offline.
@@ -68,7 +145,7 @@ export class Recorder {
     const result = await run(
       this.tools.ytDlp,
       ["-g", "--no-warnings", "-f", this.config.quality, this.url],
-      { allowFailure: true },
+      { allowFailure: true, timeoutMs: 60_000 },
     ).catch((error: Error) => {
       this.log(`yt-dlp не запустился: ${error.message}`);
       return null;
@@ -77,12 +154,12 @@ export class Recorder {
     const { code, stdout, stderr } = result;
     if (code !== 0) {
       if (!/not currently live|offline|is not live|will begin|Premieres/i.test(stderr)) {
-        this.log(`yt-dlp: ${stderr.trim().split("\n").pop()}`);
+        // A yt-dlp killed on timeout leaves no message.
+        this.log(`yt-dlp: ${stderr.trim().split("\n").pop() || "не ответил за минуту"}`);
       }
       return null;
     }
-    // Separate video and audio URLs (YouTube) come back on two lines.
-    return stdout.toString().trim().split("\n")[0] || null;
+    return firstUrl(stdout.toString());
   }
 
   // Whether the session can still get new segments.
@@ -95,11 +172,16 @@ export class Recorder {
   hold(sinceWallMs: number) {
     const hold = { since: sinceWallMs };
     this.holds.add(hold);
-    return () => this.holds.delete(hold);
+    return () => {
+      const had = this.holds.delete(hold);
+      this.prune();
+      return had;
+    };
   }
 
   async run(signal: AbortSignal) {
     let waitingLogged = false;
+    let reconnectMs = 0;
     while (!signal.aborted) {
       const url = await this.streamUrl();
       // The channel may have been removed while yt-dlp was looking it up.
@@ -108,17 +190,21 @@ export class Recorder {
       if (!url) {
         if (!waitingLogged) this.log("стрим не идёт, жду (проверяю раз в минуту)");
         waitingLogged = true;
+        // The last buffer is kept for bufferMinutes, as during the stream, and no longer.
+        this.prune();
         await sleep(60_000, signal);
         continue;
       }
       waitingLogged = false;
       const session = ++this.session;
       this.log(`стрим идёт, записываю (сеанс ${session})`);
+      const startedAt = Date.now();
       const stalled = await this.record(url, session, signal);
       this.live = false;
       if (!signal.aborted) {
         if (!stalled) this.log("поток оборвался, переподключаюсь");
-        await sleep(5_000, signal);
+        reconnectMs = reconnectDelay(reconnectMs, Date.now() - startedAt);
+        await sleep(reconnectMs, signal);
       }
     }
   }
