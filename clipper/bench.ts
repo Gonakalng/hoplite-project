@@ -95,7 +95,7 @@ async function benchWhisper(opts: {
       const { captions } = await transcribeClip(wav, { ...opts.subtitles, model, language: "ru" });
       const took = (Date.now() - started) / 1000;
       // The sample has about 170 words; far fewer means it didn't really run.
-      if (captions.length < 50) throw new Error(`распознано слов: ${captions.length}, должно быть больше ста`);
+      if (captions.length < 50) throw new Error(`распознано слов: ${captions.length}, должно быть не меньше 50`);
       results.push({ model, speed: speed(seconds, took), error: null });
     } catch (error) {
       results.push({ model, speed: null, error: reason(error) });
@@ -144,8 +144,11 @@ export async function benchAi(ai: Config["ai"], opts: { force: boolean; log: (ms
     opts.log("Замер: нейросеть читает пять минут стрима");
     const { said, chat } = sampleWindow();
     const started = Date.now();
+    // The server caches the start of a prompt it has just read: a different
+    // first line keeps a repeated run from skipping the reading being timed.
     const answer = await ask(
-      "Ты монтажёр TikTok-канала с нарезками стримов. Тебе дают пять минут стрима: речь стримера и чат, у каждой строки время в секундах. " +
+      `Замер ${Date.now()}-${Math.floor(Math.random() * 1e6)}. ` +
+        "Ты монтажёр TikTok-канала с нарезками стримов. Тебе дают пять минут стрима: речь стримера и чат, у каждой строки время в секундах. " +
         "Найди законченные истории, которые будут интересны человеку, не смотревшему стрим: завязка, событие, развязка. Если таких нет, верни пустой список. " +
         'Ответь только JSON: [{"start": секунда, "end": секунда, "score": число от 1 до 10, "title": "заголовок", "why": "почему интересно, до 10 слов"}]',
       `Речь стримера:\n${said}\n\nЧат:\n${chat}`,

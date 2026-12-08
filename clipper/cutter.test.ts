@@ -82,6 +82,58 @@ test("the clip's video and audio start together and last as long", opts, async (
   }
 });
 
+// Picture brightness grows with media time (20 + 15 per second), so the first
+// frame of a clip tells the second it was cut from.
+const lumaAt = (file: string) => {
+  const r = spawnSync(
+    "ffmpeg",
+    ["-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-vf", "crop=2:2:540:960", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"],
+    { timeout: 30_000, killSignal: "SIGKILL" },
+  );
+  assert.equal(r.status, 0, r.stderr.toString());
+  return (r.stdout[0] - 20) / 15;
+};
+
+test("the clip starts at the media second the captions are timed against, whatever a segment's wall clock says", opts, async () => {
+  const ramp = path.join(root, "ramp");
+  mkdirSync(ramp, { recursive: true });
+  ff(
+    [
+      "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30,format=yuv420p,geq=lum='20+15*T':cb=128:cr=128",
+      "-f", "lavfi", "-i", "sine=frequency=1000",
+      "-t", "16", "-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-preset", "ultrafast",
+      "-c:a", "aac", "-f", "mpegts", "ramp.ts",
+    ],
+    ramp,
+  );
+  ff(["-i", "ramp.ts", "-c", "copy", "-f", "segment", "-segment_time", "2", "r_%03d.ts"], ramp);
+  // The recorder stamps a segment with the poll time minus its length: up to 0.5 s off.
+  const jitter: Record<number, number> = { 4: -700 };
+  const ramped = readdirSync(ramp)
+    .filter((f) => /^r_\d+\.ts$/.test(f))
+    .sort()
+    .map((f, i) => ({ file: path.join(ramp, f), session: 1, wallStart: W0 + i * 2000 + (jitter[i] ?? 0), wallEnd: W0 + (i + 1) * 2000 }));
+
+  const config = structuredClone(defaults);
+  config.workDir = root;
+  config.clip.layout = "blur";
+  config.clip.title = false;
+  config.clip.smartCut = false;
+  config.clip.maxSeconds = 6;
+  config.subtitles.enabled = false;
+  config.select.enabled = false;
+  const out = path.join(root, "clips", "ramp.mp4");
+  mkdirSync(path.dirname(out), { recursive: true });
+  // A 14 s window with the moment at its end: the last 6 s are cut, from media second 8.
+  const done = await cutClip({
+    ffmpeg: "ffmpeg", segments: ramped, history: ramped, from: W0, to: W0 + 14_000, at: W0 + 13_000,
+    out, config, log: () => {},
+  });
+  assert.ok(!done.rejected);
+  const start = lumaAt(out);
+  assert.ok(Math.abs(start - 8) < 0.2, `the clip starts at media second ${start.toFixed(2)}, expected 8`);
+});
+
 test("a damaged picture instead of the webcam falls back to the blurred layout", opts, async () => {
   const { result, logs } = cut("junk-image", (c) => {
     c.clip.layout = "image";

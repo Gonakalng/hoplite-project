@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { ClipStore, type ClipRecord } from "./clips.ts";
 import {
   channelConfig,
   channelName,
@@ -11,7 +13,10 @@ import {
   normalizeChannelSettings,
   normalizeConfig,
   root,
+  sameChannel,
+  saveConfig,
   uniqueChannelName,
+  writeFileAtomic,
 } from "./config.ts";
 import { layoutFilter, titleY } from "./layout.ts";
 
@@ -142,7 +147,7 @@ test("channels can't share a name or a link", () => {
       { url: "https://www.twitch.tv/foo" },
       { url: "https://www.twitch.tv/foo", paused: true },
       { url: "https://kick.com/foo" },
-      { url: "https://www.twitch.tv/foo/videos" },
+      { url: "https://www.youtube.com/@foo" },
       { url: "https://example.com/z", name: "foo" },
     ],
   });
@@ -151,11 +156,72 @@ test("channels can't share a name or a link", () => {
     [
       ["https://www.twitch.tv/foo", "foo"],
       ["https://kick.com/foo", "foo_kick"],
-      ["https://www.twitch.tv/foo/videos", "foo_twitch"],
+      ["https://www.youtube.com/@foo", "foo_youtube"],
       ["https://example.com/z", "foo_example"],
     ],
   );
   assert.deepEqual(normalizeConfig(config).channels, config.channels);
+});
+
+test("the same Twitch channel typed in other ways is one channel", () => {
+  const config = normalizeConfig({
+    channels: [
+      { url: "https://twitch.tv/Foo" },
+      { url: "https://twitch.tv/foo" },
+      { url: "https://m.twitch.tv/foo" },
+      { url: "https://www.twitch.tv/FOO/videos" },
+      { url: "https://twitch.tv/foo/" },
+    ],
+  });
+  assert.deepEqual(config.channels, [{ url: "https://twitch.tv/Foo" }]);
+});
+
+test("channels on other sites, other videos or other pages stay separate; letter case and www. do not matter", () => {
+  const config = normalizeConfig({
+    channels: [
+      { url: "https://twitch.tv/foo" },
+      { url: "https://kick.com/foo" },
+      { url: "https://www.kick.com/Foo" },
+      { url: "https://www.youtube.com/@alpha/live" },
+      { url: "https://youtube.com/@Alpha" },
+      { url: "https://www.youtube.com/watch?v=aaaaaaaaaaa" },
+      { url: "https://www.youtube.com/watch?v=bbbbbbbbbbb" },
+      { url: "https://example.com/a" },
+      { url: "https://example.com/b" },
+    ],
+  });
+  assert.deepEqual(
+    config.channels.map((ch) => ch.url),
+    [
+      "https://twitch.tv/foo",
+      "https://kick.com/foo",
+      "https://www.youtube.com/@alpha/live",
+      "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+      "https://www.youtube.com/watch?v=bbbbbbbbbbb",
+      "https://example.com/a",
+      "https://example.com/b",
+    ],
+  );
+});
+
+test("sameChannel compares the Twitch login or the site and page, not the exact link", () => {
+  assert.equal(sameChannel("https://twitch.tv/Foo", "https://m.twitch.tv/foo"), true);
+  assert.equal(sameChannel("https://twitch.tv/foo", "https://twitch.tv/bar"), false);
+  assert.equal(sameChannel("https://twitch.tv/foo", "https://kick.com/foo"), false);
+  assert.equal(sameChannel("https://kick.com/Foo", "https://www.kick.com/foo/"), true);
+  assert.equal(sameChannel("https://youtube.com/@a/live", "https://m.youtube.com/@A"), true);
+  assert.equal(sameChannel("https://youtube.com/watch?v=aaaaaaaaaaa", "https://youtube.com/watch?v=bbbbbbbbbbb"), false);
+  assert.equal(sameChannel("not a link", "not a link"), true);
+  assert.equal(sameChannel("not a link", "https://twitch.tv/foo"), false);
+});
+
+test("names that differ only in letter case count as taken, like on a Windows disk", () => {
+  assert.equal(uniqueChannelName(["foo"], { url: "https://kick.com/Foo" }), "Foo_kick");
+  assert.equal(uniqueChannelName(["Foo", "foo_KICK"], { url: "https://kick.com/FOO" }), "FOO_kick2");
+  const config = normalizeConfig({
+    channels: [{ url: "https://twitch.tv/a", name: "Foo" }, { url: "https://kick.com/foo" }],
+  });
+  assert.deepEqual(config.channels.map(channelName), ["Foo", "foo_kick"]);
 });
 
 test("a section set to null or a config that isn't an object falls back to the defaults", () => {
@@ -171,6 +237,81 @@ test("a config file saved with a byte-order mark loads", () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), "clipper-config-")), "clipper.config.json");
   writeFileSync(file, "\uFEFF" + JSON.stringify({ panelPort: 5555 }));
   assert.equal(loadConfig(file).panelPort, 5555);
+});
+
+test("a typo in the config file is explained in plain words with the file's path", () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "clipper-config-")), "clipper.config.json");
+  writeFileSync(file, '{\n  "workDir": "D:\\clips"\n}');
+  assert.throws(
+    () => loadConfig(file),
+    (error: Error) => {
+      assert.ok(!(error instanceof SyntaxError));
+      assert.ok(error.message.startsWith("Не получилось прочитать файл настроек"));
+      assert.ok(error.message.includes(file));
+      assert.match(error.message, /Bad escaped character/);
+      assert.ok(error.message.includes("D:\\\\clips"));
+      return true;
+    },
+  );
+  writeFileSync(file, '{ "channels": [ }');
+  assert.throws(() => loadConfig(file), (error: Error) => error.message.includes(file) && !error.message.includes("Частая причина"));
+});
+
+test("saving replaces the file whole and leaves no temporary file next to it", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "clipper-config-"));
+  const file = path.join(dir, "clipper.config.json");
+  saveConfig(normalizeConfig({ panelPort: 5555 }), file);
+  saveConfig(normalizeConfig({ panelPort: 6666 }), file);
+  assert.deepEqual(readdirSync(dir), ["clipper.config.json"]);
+  assert.equal(loadConfig(file).panelPort, 6666);
+  assert.ok(readFileSync(file, "utf8").endsWith("}\n"));
+});
+
+test("the clip list is saved the same way and survives reopening", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "clipper-config-"));
+  writeFileSync(path.join(dir, "a.mp4"), "x");
+  const clip = { id: "a", file: "a.mp4", channel: "foo", url: "https://twitch.tv/foo", at: "", reason: "", title: null, durationSeconds: 20, layout: "blur" } satisfies ClipRecord;
+  const store = new ClipStore(dir);
+  store.add(clip);
+  store.update("a", { score: 8 });
+  assert.deepEqual(readdirSync(dir).sort(), ["a.mp4", "clips.json"]);
+  assert.equal(new ClipStore(dir).get("a")?.score, 8);
+});
+
+test("if Windows refuses to replace the file, the save is written in place instead of lost", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "clipper-config-"));
+  const file = path.join(dir, "clips.json");
+  writeFileSync(file, "old");
+  const rename = mock.method(fs, "renameSync", () => {
+    throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+  });
+  syncBuiltinESMExports();
+  try {
+    writeFileAtomic(file, "new");
+    assert.equal(rename.mock.callCount(), 1);
+    assert.equal(readFileSync(file, "utf8"), "new");
+    assert.deepEqual(readdirSync(dir), ["clips.json"]);
+    rename.mock.mockImplementation(() => {
+      throw Object.assign(new Error("no such device"), { code: "ENODEV" });
+    });
+    assert.throws(() => writeFileAtomic(file, "other"), { code: "ENODEV" });
+    assert.equal(readFileSync(file, "utf8"), "new");
+    assert.deepEqual(readdirSync(dir), ["clips.json"]);
+  } finally {
+    rename.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("an empty number box means 'not set', not zero", () => {
+  const config = normalizeConfig({ select: { publishScore: "", minScore: null }, clip: { preRollSeconds: "  ", postRollSeconds: false } });
+  assert.equal(config.select.publishScore, defaults.select.publishScore);
+  assert.equal(config.select.minScore, defaults.select.minScore);
+  assert.equal(config.clip.preRollSeconds, defaults.clip.preRollSeconds);
+  assert.equal(config.clip.postRollSeconds, defaults.clip.postRollSeconds);
+  // A real zero and numbers typed as text still count.
+  assert.equal(normalizeConfig({ select: { publishScore: 0 } }).select.publishScore, 0);
+  assert.equal(normalizeConfig({ select: { publishScore: "8.5" } }).select.publishScore, 8.5);
 });
 
 test("an AI address without a scheme gets http://, a broken one falls back", () => {
