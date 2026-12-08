@@ -3,13 +3,14 @@
 // builds carry code for older CPUs too), uses an AMD card through Vulkan, and
 // starts only when a moment needs it and quits after a few idle minutes so
 // the video card is free for games.
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { root } from "./config.ts";
+import { run } from "./tools.ts";
 
 const BUILD = "b13032";
 const PORT = 8091;
@@ -25,6 +26,8 @@ export const settings = {
   port: PORT,
   idleMs: IDLE_MS,
   startTimeoutMs: 5 * 60_000,
+  toolsDir: path.join(root, "tools"),
+  programUrl: `https://github.com/ggml-org/llama.cpp/releases/download/${BUILD}`,
   home,
   exe,
   modelsDir: ownModels,
@@ -69,25 +72,27 @@ function findFile(dir: string, name: string, depth = 4): string | null {
 async function ensureProgram(log: (m: string) => void) {
   if (existsSync(settings.exe)) return;
   log("Скачиваю движок нейросети llama.cpp (один раз, около 40 МБ)...");
-  const tmp = path.join(root, "tools", "llama-unpack");
+  const tmp = path.join(settings.toolsDir, "llama-unpack");
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
-  const archive = path.join(root, "tools", asset());
+  const archive = path.join(settings.toolsDir, asset());
   try {
-    await download(`https://github.com/ggml-org/llama.cpp/releases/download/${BUILD}/${asset()}`, archive);
-    const result =
+    await download(`${settings.programUrl}/${asset()}`, archive);
+    // Not spawnSync: unpacking takes a while, and a frozen clipper makes the recorders think every stream stalled.
+    const unpacked =
       process.platform === "win32"
-        ? spawnSync(
+        ? run(
             "powershell.exe",
             ["-NoProfile", "-NonInteractive", "-Command", "Expand-Archive -Force -LiteralPath $env:LLAMA_ZIP -DestinationPath $env:LLAMA_TO -ErrorAction Stop"],
-            { env: { ...process.env, LLAMA_ZIP: archive, LLAMA_TO: tmp }, windowsHide: true, encoding: "utf8" },
+            { env: { ...process.env, LLAMA_ZIP: archive, LLAMA_TO: tmp }, allowFailure: true },
           )
-        : spawnSync("tar", ["-xzf", archive, "-C", tmp], { encoding: "utf8" });
-    if (result.status !== 0) throw new Error(`не распаковался движок нейросети: ${(result.stderr || String(result.error)).slice(0, 200)}`);
-    const server = findFile(tmp, path.basename(exe));
+        : run("tar", ["-xzf", archive, "-C", tmp], { allowFailure: true });
+    const result = await unpacked.catch((error) => ({ code: -1, stderr: String(error) }));
+    if (result.code !== 0) throw new Error(`не распаковался движок нейросети: ${(result.stderr || `код ${result.code}`).slice(0, 200)}`);
+    const server = findFile(tmp, path.basename(settings.exe));
     if (!server) throw new Error("в архиве нет llama-server");
-    rmSync(home, { recursive: true, force: true });
-    renameSync(path.dirname(server), home);
+    rmSync(settings.home, { recursive: true, force: true });
+    renameSync(path.dirname(server), settings.home);
   } finally {
     rmSync(archive, { force: true });
     rmSync(tmp, { recursive: true, force: true });
